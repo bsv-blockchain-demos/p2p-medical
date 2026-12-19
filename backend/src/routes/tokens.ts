@@ -84,8 +84,8 @@ export function createTokenRouter(data: NetworkData, verify: (share: ShareRecord
     let saved = await shares.findOne({ shareId })
     if (!saved) {
       const [sender, doctor] = await Promise.all([
-        profiles.findOne({ identityKey: senderKey }, { projection: { _id: 1 } }),
-        profiles.findOne({ identityKey: recipientKey, role: 'doctor' }, { projection: { _id: 1 } }),
+        profiles.findOne({ identityKey: { $eq: senderKey } }, { projection: { _id: 1 } }),
+        profiles.findOne({ identityKey: { $eq: recipientKey }, role: 'doctor' }, { projection: { _id: 1 } }),
       ])
       if (!sender || !doctor) {
         res.status(400).json({ error: 'Choose a registered demo doctor and use a registered sender profile.' })

@@ -35,6 +35,12 @@ test('only the configured mailbox can be read or acknowledged', { skip: !mongoUR
   assert.equal((await post('listMessages', { recipient: 'other' })).status, 400)
   const [record] = await (await post('listMessages', { recipient })).json()
   assert.equal(record.read, false)
+  for (const messageBox of [{ $ne: 'other' }, ['demo'], null, ' ', 'x'.repeat(101)]) {
+    assert.equal((await post('listMessages', { recipient, messageBox })).status, 400)
+    assert.equal((await post('sendMessage', { ...message, messageBox })).status, 400)
+  }
+  assert.deepEqual(await (await post('listMessages', { recipient, messageBox: 'other' })).json(), [])
+  assert.deepEqual(await (await post('listMessages', { recipient, messageBox: 'demo' })).json(), [record])
   const acknowledge = (messageIds: string[]) => post('acknowledgeMessage', { messageIds })
   const other = await db.collection('messages').insertOne({ recipient: 'other', read: false })
   assert.equal((await acknowledge(['bad-id'])).status, 400)

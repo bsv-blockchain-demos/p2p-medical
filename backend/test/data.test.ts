@@ -71,6 +71,10 @@ test('Authenticated data API on standalone MongoDB', {
     await request('', '/identity/profile', undefined, 401)
     await request('02' + 'f'.repeat(64), '/identity/register', registered, 401)
     await request(patient, '/identity/register', { ...registered, identityKey: doctor }, 400)
+    for (const role of [{ $ne: 'doctor' }, ['patient'], null]) {
+      await request(patient, '/identity/register', { name: 'Other name', role }, 400)
+    }
+    assert.deepEqual(await request(patient, '/identity/profile'), { identityKey: patient, name: 'Demo Patient', role: 'patient' })
     await request(patient, '/identity/register', registered, 409)
     await request(patient, '/identity/profile?key=' + doctor, undefined, 400)
     await request(patient, '/identity/profile', { identityKey: doctor }, 400, 'DELETE')
@@ -94,6 +98,7 @@ test('Authenticated data API on standalone MongoDB', {
   await t.test('rejects invalid destinations and malformed, unsigned or inconsistent envelopes', async () => {
     for (const change of [
       { network: 'mainnet' }, { recipientKey: patient }, { recipientKey: other }, { senderKey: other }, { shareId: 'bad' },
+      { recipientKey: { $eq: doctor } }, { recipientKey: [doctor] }, { recipientKey: null },
       { signature: '3006020101020102' }, { encryptedMetadata: 'broken' }, { metadata: { name: 'Demo' } },
       { contentHash: 'f'.repeat(64) }, { ciphertext: '' }, { ciphertext: 'not base64' },
       { expiresAt: Date.now() - 1 }, { expiresAt: Number.MAX_SAFE_INTEGER }, { local: false },

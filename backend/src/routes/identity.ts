@@ -23,7 +23,11 @@ export function createIdentityRouter({ profiles, shares }: NetworkData) {
     const { name, role } = body
     try {
       // Matching the role in the upsert keeps concurrent registrations on one role.
-      await profiles.updateOne({ identityKey, role }, { $set: { name } }, { upsert: true })
+      await profiles.updateOne(
+        { identityKey: { $eq: identityKey }, role: { $eq: role } },
+        { $set: { name } },
+        { upsert: true },
+      )
       res.json({ status: 'ok', identityKey, name, role })
     } catch (error) {
       if (!(error instanceof MongoServerError) || error.code !== 11000) throw error

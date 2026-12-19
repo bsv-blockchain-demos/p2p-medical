@@ -136,7 +136,7 @@ test('Challenges, signatures, sessions and profiles are isolated by wallet and n
   assert.deepEqual((await (await call('health')).json()).networks, ['testnet', 'mainnet'])
   assert.equal((await call('shares?kind=audit')).status, 401)
   assert.equal((await call('auth/challenge', { identityKey }, '', undefined, 'https://example.invalid')).status, 403)
-  for (const invalid of ['main', 'both', 'testnet, mainnet', '']) {
+  for (const invalid of ['main', 'both', 'testnet, mainnet', '', 'constructor', '__proto__', 'get', 'MAINNET']) {
     assert.equal((await call('auth/challenge', { identityKey }, '', invalid)).status, 400)
   }
   const first = await (await call('auth/challenge', { identityKey })).json()
@@ -145,6 +145,8 @@ test('Challenges, signatures, sessions and profiles are isolated by wallet and n
   assert.equal((await call('auth/verify', signed, '', 'mainnet')).status, 401)
   const { token } = await (await call('auth/verify', signed)).json()
   assert.ok(token)
+  assert.equal((await call('identity/profile', undefined, token, 'both')).status, 400)
+  assert.equal((await call('unknown', undefined, token, 'testnet')).status, 404)
   const proofPath = 'shares/' + crypto.randomUUID() + '/proof'
   for (const malformed of [{ raw: null }, { raw: '' }, { network: 'mainnet' }]) {
     assert.equal((await call(proofPath, malformed, token)).status, 400)

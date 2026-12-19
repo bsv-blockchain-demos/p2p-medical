@@ -3,6 +3,10 @@ import express, { type ErrorRequestHandler } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { ObjectId, type Db } from 'mongodb'
 
+function validMailbox(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 100 && value.trim().length > 0
+}
+
 // This standalone demo serves one operator and one configured recipient.
 export async function createMessageBox(db: Db, token: string, recipient: string) {
   if (!/^\S{32,256}$/.test(token) || !recipient.trim() || recipient.length > 128) {
@@ -31,8 +35,7 @@ export async function createMessageBox(db: Db, token: string, recipient: string)
 
   app.post('/sendMessage', async (req, res) => {
     const { messageBox, body } = req.body ?? {}
-    if (req.body?.recipient !== recipient || typeof messageBox !== 'string' ||
-        !messageBox.trim() || messageBox.length > 100 || typeof body !== 'string' || !body) {
+    if (req.body?.recipient !== recipient || !validMailbox(messageBox) || typeof body !== 'string' || !body) {
       res.status(400).json({ error: 'Provide the configured recipient, a message box and a string body' })
       return
     }
@@ -42,12 +45,11 @@ export async function createMessageBox(db: Db, token: string, recipient: string)
 
   app.post('/listMessages', async (req, res) => {
     const { messageBox } = req.body ?? {}
-    if (req.body?.recipient !== recipient ||
-        (messageBox !== undefined && (typeof messageBox !== 'string' || !messageBox))) {
+    if (req.body?.recipient !== recipient || (messageBox !== undefined && !validMailbox(messageBox))) {
       res.status(400).json({ error: 'Provide the configured recipient and an optional message box' })
       return
     }
-    const filter = messageBox ? { recipient, messageBox } : { recipient }
+    const filter = messageBox === undefined ? { recipient } : { recipient, messageBox: { $eq: messageBox } }
     res.json(await messages.find(filter).sort({ createdAt: -1 }).limit(100).toArray())
   })
 

@@ -34,25 +34,30 @@ export async function createApp(db: Db, origin: string, mode = process.env.BSV_N
     next()
   })
   app.use('/api', rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: true, legacyHeaders: false }))
-  const routers = new Map<string, express.Router>()
+  app.use('/api', (req, res, next) => {
+    const requested = req.get('X-BSV-Network') ?? 'testnet'
+    const selected = networks.find(network => network === requested)
+    if (!selected) {
+      return void res.status(400).json({ error: 'Choose an available network. This demo supports ' + networks.join(' and ') + '.' })
+    }
+    res.locals.network = selected
+    next()
+  })
   for (const { network, broadcaster } of config) {
     const router = express.Router()
     const data = collections(db, network)
+    // Skip other networks before reading credentials or parsing request bodies.
+    router.use((_req, res, next) => {
+      if (res.locals.network !== network) return next('router')
+      next()
+    })
     router.use(await authRouter(data, origin))
     // Parse large payloads only on authenticated upload routes.
     router.post('/shares', rateLimit({ windowMs: 60_000, limit: 12 }), express.json({ limit: '15mb', inflate: false }))
     router.use(proofRouter(data, broadcaster))
     router.use(express.json({ limit: '64kb', inflate: false }), await createDataRouter(data, verifyShare))
-    routers.set(network, router)
+    app.use('/api', router)
   }
-  app.use('/api', (req, res, next) => {
-    const network = req.get('X-BSV-Network') ?? 'testnet'
-    const router = routers.get(network)
-    if (!router) {
-      return void res.status(400).json({ error: 'Choose an available network. This demo supports ' + networks.join(' and ') + '.' })
-    }
-    router(req, res, next)
-  })
   app.use((_req, res) => res.status(404).json({ error: 'Unknown route' }))
   const errors: ErrorRequestHandler = (err, _req, res, _next) => {
     const status = [400, 413, 415].includes(err.status) ? err.status : 500
