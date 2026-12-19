@@ -1,583 +1,317 @@
-import { useState, useEffect } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowLeft, CheckCircle2, XCircle, Loader2, Circle, Clock, Shield, Download, Info, Lock, Copy, Check, Eye, ExternalLink } from 'lucide-react'
-import { downloadFromUHRP } from '@/services/storage'
-import { fetchProfile } from '@/services/identity'
-import { decryptFromSender, hashContent } from '@/services/crypto'
-import { recordView, queryFileViews, resolveNames, type MedicalToken, type ViewEvent } from '@/services/tokens'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ArrowLeft, ArrowDownLeft, ArrowUpRight, CheckCircle2, Clock3, Download, Eye, EyeOff, FileLock2,
+  FileText, History, ImageOff, LoaderCircle, LockKeyholeOpen, RefreshCw,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { formatFileSize, formatTimestamp, truncateKey } from '@/lib/utils'
-import { ease } from '@/lib/motion'
+import { CopyValue } from '@/components/ui/CopyValue'
+import { useWallet } from '@/context/WalletContext'
+import { useInbox } from '@/pages/MainApp'
+import { cn, formatFileSize, formatTimestamp } from '@/lib/utils'
+import { openFile, queryFileViews, recordView } from '@/services/tokens'
+import type { FileMetadata, MedicalToken, ViewEvent } from '@/services/types'
+import { ProofDetails, ReceiptActions } from './UploadProgress'
+import { fileTypes } from './ImageUpload'
+import { actionError } from './actionError'
+import { useExpiry, usePageFocus, usePages } from './usePages'
 
-const FILE_TYPE_LABELS: Record<string, string> = {
-  xray: 'X-Ray',
-  scan: 'Scan',
-  report: 'Report',
-  other: 'Other',
+interface ViewerProps {
+  token: MedicalToken
+  names: Map<string, string>
+  onBack: () => void
+  onChange: () => void
+  backLabel: string
 }
 
-function Tip({ title, points }: { title: string; points: string[] }) {
+interface Preview {
+  url: string
+  metadata: FileMetadata
+}
+
+function DecryptedFile({ url, metadata, hide }: Preview & { hide: () => void }) {
+  const [failed, setFailed] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const image = metadata.mimeType.startsWith('image/')
+  useEffect(() => { heading.current?.focus() }, [])
   return (
-    <span className="relative group/tip inline-flex">
-      <Info className="w-3 h-3 text-slate-400 dark:text-slate-500 cursor-help shrink-0" />
-      <span className="absolute right-0 top-full mt-1 sm:right-auto sm:top-1/2 sm:-translate-y-1/2 sm:left-full sm:mt-0 sm:ml-2 w-64 sm:w-72 p-3 rounded-lg dark:bg-slate-800 bg-slate-900 text-white shadow-lg opacity-0 pointer-events-none group-hover/tip:opacity-100 group-hover/tip:pointer-events-auto transition-opacity z-10">
-        <strong className="block text-xs mb-1.5">{title}</strong>
-        <ul className="space-y-1">
-          {points.map((pt, i) => (
-            <li key={i} className="flex items-start gap-1.5 text-[11px] leading-snug text-slate-300">
-              <span className="text-violet-400 mt-0.5 shrink-0">&#8226;</span>
-              {pt}
+    <div className="space-y-4 border-t pt-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-48">
+          <h3 className="font-semibold" tabIndex={-1} ref={heading}><bdi>{metadata.fileName}</bdi></h3>
+          <p className="hint mt-1">{fileTypes[metadata.fileType]} · {formatFileSize(metadata.fileSizeBytes)} · {metadata.mimeType}</p>
+        </div>
+        <Button variant="outline" onClick={hide}><EyeOff aria-hidden="true" /> Hide file</Button>
+      </div>
+      {failed ? (
+        <p className="info-note flex items-start gap-2" role="status">
+          <ImageOff className="h-5 w-5 shrink-0" aria-hidden="true" />
+          Your browser could not show this preview. You can still download the file.
+        </p>
+      ) : image ? (
+        <div className="rounded-xl border bg-muted p-2">
+          <img src={url} alt="Decrypted sample" onError={() => setFailed(true)}
+            className="mx-auto max-h-[60vh] rounded-lg object-contain" />
+        </div>
+      ) : (
+        <details className="rounded-xl border bg-muted">
+          <summary className="min-h-11 cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold">
+            <FileText className="mx-1 inline h-4 w-4" aria-hidden="true" /> Preview PDF
+          </summary>
+          <p className="hint px-4 pb-3">If your browser blocks the preview, use the download link below.</p>
+          <iframe src={url} title="Decrypted sample PDF" sandbox="" onError={() => setFailed(true)}
+            className="h-[55vh] w-full rounded-b-xl border-t" />
+        </details>
+      )}
+      <div>
+        <a className="inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+          download={metadata.fileName} href={url}>
+          <Download aria-hidden="true" className="h-4 w-4 shrink-0" /> Download decrypted file
+        </a>
+        <p className="hint mt-2">Downloaded copies stay on this device after logout.</p>
+      </div>
+    </div>
+  )
+}
+
+type Reports = ReturnType<typeof usePages<ViewEvent>>
+
+function ViewHistory({ history, names }: { history: Reports, names: Map<string, string> }) {
+  const { identityKey } = useWallet()
+  const { items, load, phase, cursor, loading, loadedAt } = history
+  const focus = usePageFocus(phase)
+  return (
+    <section className="panel space-y-4" aria-labelledby="view-history">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="view-history" className="flex items-center gap-2 text-lg font-semibold">
+          <History className="h-5 w-5 text-primary" aria-hidden="true" /> View history
+        </h2>
+        <Button variant="ghost" className="text-primary" disabled={loading} onClick={() => void load()}>
+          <RefreshCw aria-hidden="true" className={cn('h-4 w-4', phase === 'loading' && 'motion-safe:animate-spin')} />
+          Refresh history
+        </Button>
+      </div>
+      {phase === 'failed' && (
+        <p role="alert" className="error-note">
+          View history unavailable. Refresh to retry. {loadedAt && 'Previously loaded reports may be out of date.'}
+        </p>
+      )}
+      {!items.length && phase === 'ready' && (
+        <div className="flex items-center gap-3 rounded-xl bg-muted p-4">
+          <EyeOff aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground" />
+          <p className="text-sm font-medium" role="status">No views reported yet.</p>
+        </div>
+      )}
+      {!!items.length && (
+        <ol className="divide-y border-y text-sm" aria-label="Reported views" aria-busy={loading}>
+          {items.map((event, index) => (
+            <li className="flex flex-wrap items-center justify-between gap-2 py-3" key={index}
+              tabIndex={-1} ref={el => focus.mark(index, el)}>
+              <span className="flex min-w-0 items-center gap-2 font-medium">
+                <Eye aria-hidden="true" className="h-4 w-4 shrink-0 text-teal-800 dark:text-teal-200" />
+                <bdi>{event.accessedBy === identityKey ? 'Your wallet' : names.get(event.accessedBy) || 'Recipient'}</bdi>
+              </span>
+              <time className="text-muted-foreground" dateTime={new Date(event.timestamp).toISOString()}>
+                {formatTimestamp(event.timestamp)}
+              </time>
             </li>
           ))}
-        </ul>
-      </span>
-    </span>
+        </ol>
+      )}
+      {loading && (
+        <p role="status" className="hint flex items-center gap-2">
+          <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
+          {phase === 'more' ? 'Loading more reports…' : loadedAt ? 'Refreshing reports…' : 'Loading reports…'}
+        </p>
+      )}
+      {phase === 'failed-more' && <p role="alert" className="error-note">Could not load more reports. Retry from this page.</p>}
+      {cursor && <Button variant="outline" className="w-full" disabled={loading} onClick={event => {
+        focus.remember(event.currentTarget, items.length)
+        void load(cursor)
+      }}>
+        {phase === 'failed-more' ? 'Retry loading reports' : 'Load more reports'}
+      </Button>}
+      <p className="hint">Only views reported to the demo server appear here. A file can be opened without a report.</p>
+    </section>
   )
 }
 
-function CopyBtn({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <button
-      onClick={() => { navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500) }}
-      className="inline-flex items-center justify-center w-5 h-5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors shrink-0"
-      title="Copy to clipboard"
-    >
-      {copied ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3 dark:text-slate-500 text-slate-400" />}
-    </button>
-  )
-}
+export default function ImageViewer({ token, names, onBack, onChange, backLabel }: ViewerProps) {
+  const { identityKey } = useWallet()
+  const { refreshCount } = useInbox()
+  const [content, setContent] = useState<Preview>()
+  const [opening, setOpening] = useState(false)
+  const [error, setError] = useState('')
+  const [report, setReport] = useState<'idle' | 'pending' | 'failed' | 'saved'>('idle')
+  const viewId = useRef('')
+  const active = useRef(false)
+  const objectUrl = useRef('')
+  const heading = useRef<HTMLHeadingElement>(null)
+  const fileHeading = useRef<HTMLHeadingElement>(null)
+  const { shareId, recipientKey, senderKey } = token
+  const recipient = identityKey === recipientKey
+  const peer = recipient ? senderKey : recipientKey
+  const peerLabel = recipient ? 'sender' : 'recipient'
+  const Direction = recipient ? ArrowDownLeft : ArrowUpRight
+  const expired = useExpiry(token.expiresAt)
+  const fetchViews = useCallback((cursor?: string) => queryFileViews(shareId, cursor), [shareId])
+  const history = usePages(fetchViews)
 
-interface ImageViewerProps {
-  token: MedicalToken
-  onBack: () => void
-  backLabel?: string
-}
-
-type ViewStep = 'downloading' | 'verifying' | 'awaiting-decrypt' | 'decrypting' | 'done' | 'error'
-
-export default function ImageViewer({ token, onBack, backLabel = 'Back to Inbox' }: ImageViewerProps) {
-  const [step, setStep] = useState<ViewStep>('downloading')
-  const [imageUrl, setImageUrl] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [errorAt, setErrorAt] = useState<ViewStep | null>(null)
-  const [hashMatch, setHashMatch] = useState<boolean | null>(null)
-  const [encryptedData, setEncryptedData] = useState<Uint8Array | null>(null)
-  const [senderName, setSenderName] = useState<string | null>(null)
-  const [recipientName, setRecipientName] = useState<string | null>(null)
-  const [viewHistory, setViewHistory] = useState<ViewEvent[]>([])
-  const [viewNames, setViewNames] = useState<Map<string, string>>(new Map())
-  const [viewsLoading, setViewsLoading] = useState(true)
-
-  const fileTypeLabel = FILE_TYPE_LABELS[token.metadata.fileType] || token.metadata.fileType
-
-  const loadViewHistory = async () => {
-    try {
-      setViewsLoading(true)
-      const views = await queryFileViews(token.txid)
-      setViewHistory(views)
-      const keys = views.map((v) => v.accessedBy).filter(Boolean)
-      if (keys.length > 0) {
-        const names = await resolveNames(keys)
-        setViewNames(names)
-      }
-    } catch {
-      // Non-critical:don't block the viewer
-    } finally {
-      setViewsLoading(false)
-    }
-  }
+  const revoke = useCallback(() => {
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current)
+    objectUrl.current = ''
+  }, [])
 
   useEffect(() => {
-    fetchProfile(token.senderKey).then((p) => {
-      if (p?.name) setSenderName(p.name)
-    })
-  }, [token.senderKey])
-
-  useEffect(() => {
-    fetchProfile(token.recipientKey).then((p) => {
-      if (p?.name) setRecipientName(p.name)
-    })
-  }, [token.recipientKey])
-
-  useEffect(() => {
-    loadViewHistory()
-  }, [token.txid])
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function downloadAndVerify() {
-      try {
-        // 1. Download encrypted file from UHRP
-        setStep('downloading')
-        const encrypted = await downloadFromUHRP(token.uhrpUrl, token.metadata.cdnUrl)
-        if (cancelled) return
-
-        // 2. Verify content hash
-        setStep('verifying')
-        const hash = await hashContent(encrypted)
-        const match = hash === token.contentHash
-        setHashMatch(match)
-        if (!match) {
-          setErrorAt('verifying')
-          setStep('error')
-          setError('Content hash mismatch:file may be tampered')
-          return
-        }
-        if (cancelled) return
-
-        // 3. Always wait for explicit user action before revealing content
-        setEncryptedData(encrypted)
-        setStep('awaiting-decrypt')
-      } catch (err) {
-        if (!cancelled) {
-          setErrorAt('downloading')
-          setStep('error')
-          setError(err instanceof Error ? err.message : 'Failed to load image')
-        }
-      }
-    }
-
-    downloadAndVerify()
+    active.current = true
+    window.scrollTo(0, 0)
+    heading.current?.focus({ preventScroll: true })
     return () => {
-      cancelled = true
+      active.current = false
+      revoke()
     }
-  }, [token])
+  }, [revoke])
 
-  const handleDecrypt = async () => {
-    if (!encryptedData) return
+  useEffect(() => {
+    if (expired) {
+      revoke()
+      setContent(undefined)
+    }
+  }, [expired, revoke])
+
+  async function saveReport() {
+    setReport('pending')
+    onChange()
     try {
-      setStep('decrypting')
-      const plaintext = await decryptFromSender(
-        encryptedData,
-        token.senderKey,
-        token.keyID,
-      )
-      const mimeType = token.metadata.mimeType || 'image/jpeg'
-      const blob = new Blob([plaintext.buffer as ArrayBuffer], { type: mimeType })
-      setImageUrl(URL.createObjectURL(blob))
-      setStep('done')
-      // Log view event (fire-and-forget)
-      recordView(token.txid, token.vout, token.recipientKey)
-        .then(() => loadViewHistory())
-        .catch(() => {})
-    } catch (err) {
-      setErrorAt('decrypting')
-      setStep('error')
-      const raw = err instanceof Error ? err.message : ''
-      // SDK decrypt errors dump JSON:provide a friendly message
-      if (raw.toLowerCase().includes('decrypt')) {
-        setError('Decryption failed:only the intended recipient can decrypt this file.')
-      } else {
-        setError(raw || 'Failed to decrypt file')
-      }
+      await recordView(shareId, viewId.current)
+      if (!active.current) return
+      setReport('saved')
+      refreshCount()
+      void history.load()
+    } catch {
+      if (active.current) setReport('failed')
     }
   }
 
-  const stepStatus = (target: ViewStep) => {
-    const order = ['downloading', 'verifying', 'decrypting', 'done']
-    const ti = order.indexOf(target)
-
-    if (step === 'error' && errorAt) {
-      const ei = order.indexOf(errorAt)
-      if (ti < ei) return 'done'
-      if (ti === ei) return 'error'
-      return 'waiting'
+  async function decrypt() {
+    if (!recipient || opening || content || Date.now() >= token.expiresAt) return
+    setError('')
+    setReport('idle')
+    setOpening(true)
+    try {
+      const { metadata, blob } = await openFile(token)
+      if (!active.current || Date.now() >= token.expiresAt) return
+      viewId.current = crypto.randomUUID()
+      objectUrl.current = URL.createObjectURL(blob)
+      setContent({ url: objectUrl.current, metadata })
+      void saveReport()
+    } catch (err) {
+      if (active.current) setError(actionError(err, 'Could not verify and open this file. Check the sender, your wallet and your connection.'))
+    } finally {
+      if (active.current) setOpening(false)
     }
+  }
 
-    const current = step === 'awaiting-decrypt' ? 'decrypting' : step
-    const ci = order.indexOf(current)
-    if (ti < ci) return 'done'
-    if (step === 'awaiting-decrypt' && target === 'decrypting') return 'pending'
-    if (ti === ci) return 'active'
-    return 'waiting'
+  function hide() {
+    revoke()
+    setContent(undefined)
+    fileHeading.current?.focus()
   }
 
   return (
-    <motion.div
-      className="space-y-6"
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease }}
-    >
-      <Button variant="ghost" onClick={onBack} className="gap-2">
-        <ArrowLeft className="w-4 h-4" /> {backLabel}
-      </Button>
+    <div className="space-y-5">
+      <header>
+        <Button variant="ghost" className="-ml-3 px-3 text-primary" disabled={report === 'pending'} onClick={onBack}>
+          <ArrowLeft aria-hidden="true" /> {backLabel}
+        </Button>
+        <h1 ref={heading} className="page-heading mt-2" tabIndex={-1}>{recipient ? 'Received share' : 'Sent share'}</h1>
+      </header>
 
-      {/* Page header */}
-      <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500 to-indigo-600 flex items-center justify-center shrink-0">
-          <Shield className="w-5 h-5 text-white" />
-        </div>
-        <div>
-          <h2 className="text-2xl font-semibold">File Details</h2>
-          <p className="text-sm text-muted-foreground">Encrypted file shared to your wallet</p>
-        </div>
-      </div>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-5">
+          <section className="panel space-y-5" aria-labelledby="share-peer">
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <span className="icon-tile shrink-0"><Direction aria-hidden="true" className="h-5 w-5" /></span>
+                <div className="min-w-0">
+                  <p className="hint">{recipient ? 'From' : 'To'}</p>
+                  <h2 className="text-lg font-semibold" id="share-peer">
+                    <bdi>{names.get(peer) || (recipient ? 'Sender wallet' : 'Recipient wallet')}</bdi>
+                  </h2>
+                </div>
+              </div>
+              <CopyValue value={peer} label={peerLabel + ' public key'} />
+            </div>
 
-      {/* Main card — single vertical list */}
-      <Card>
-        <CardContent className="pt-6 text-sm space-y-4">
-          {/* Top bar: status badge */}
-          <div>
-            <Badge variant={step === 'done' ? 'success' : 'secondary'}>
-              {step === 'done' ? 'DECRYPTED' : 'ENCRYPTED'}
-            </Badge>
-          </div>
-
-          <div className="border-t dark:border-slate-800/50 border-slate-200" />
-
-          {/* File info rows */}
-          <div className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2.5 text-xs">
-            <span className="dark:text-slate-500 text-slate-400">From</span>
-            <span className="flex items-center gap-1.5 min-w-0">
-              <span className="dark:text-slate-200 text-slate-700 font-medium truncate">
-                {senderName || truncateKey(token.senderKey, 8)}
-              </span>
-              <span className="font-mono text-muted-foreground">{truncateKey(token.senderKey, 6)}</span>
-              <CopyBtn text={token.senderKey} />
-            </span>
-
-            <span className="dark:text-slate-500 text-slate-400">To</span>
-            <span className="flex items-center gap-1.5 min-w-0">
-              <span className="dark:text-slate-200 text-slate-700 font-medium truncate">
-                {recipientName || truncateKey(token.recipientKey, 8)}
-              </span>
-              <span className="font-mono text-muted-foreground">{truncateKey(token.recipientKey, 6)}</span>
-              <CopyBtn text={token.recipientKey} />
-            </span>
-
-            <span className="dark:text-slate-500 text-slate-400">Type</span>
-            <span className="dark:text-slate-300 text-slate-600">{fileTypeLabel}</span>
-
-            <span className="dark:text-slate-500 text-slate-400">Size</span>
-            <span className="dark:text-slate-300 text-slate-600">{formatFileSize(token.metadata.fileSizeBytes)}</span>
-
-            <span className="dark:text-slate-500 text-slate-400">Sent</span>
-            <span className="dark:text-slate-300 text-slate-600">{formatTimestamp(token.timestamp)}</span>
-
-            {token.metadata.retentionExpiry && (
-              <>
-                <span className="dark:text-slate-500 text-slate-400">Expires</span>
-                <span className="dark:text-slate-300 text-slate-600">
-                  {new Date(token.metadata.retentionExpiry).toLocaleString('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                    year: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    timeZone: 'UTC',
-                  })}{' '}
-                  UTC
-                </span>
-              </>
-            )}
-          </div>
-
-          {/* Blockchain proof rows (gated) */}
-          {(step === 'done' || step === 'awaiting-decrypt') && (
-            <>
-              <div className="border-t dark:border-slate-800/50 border-slate-200" />
-
-              <div className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2.5 text-xs">
-                {/* Txid */}
-                <span className="dark:text-slate-500 text-slate-400 inline-flex items-center gap-1">
-                  Txid
-                  <Tip
-                    title="Blockchain Transaction"
-                    points={[
-                      'On-chain record of this file share',
-                      'Click to view on WhatsOnChain',
-                      'Proves upload happened at a specific time',
-                      'Cannot be altered retroactively',
-                    ]}
-                  />
-                </span>
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <a
-                    href={`https://whatsonchain.com/tx/${token.txid}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-mono text-violet-500 dark:text-violet-400 hover:text-violet-600 dark:hover:text-violet-300 hover:underline break-all inline-flex items-center gap-1"
-                  >
-                    {token.txid}
-                    <ExternalLink className="w-3 h-3 shrink-0" />
-                  </a>
-                  <CopyBtn text={token.txid} />
-                </span>
-
-                {/* UHRP */}
-                <span className="dark:text-slate-500 text-slate-400 inline-flex items-center gap-1">
-                  UHRP
-                  <Tip
-                    title="UHRP (Universal Hash Resolution Protocol)"
-                    points={[
-                      'Content-addressed URL from file\'s SHA-256 hash',
-                      'Paste into any UHRP resolver to download independently',
-                      'Verify file integrity against the on-chain hash',
-                    ]}
-                  />
-                </span>
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <span className="font-mono break-all dark:text-slate-300 text-slate-600">{token.uhrpUrl}</span>
-                  <CopyBtn text={token.uhrpUrl} />
-                </span>
-
-                {/* Hash */}
-                <span className="dark:text-slate-500 text-slate-400 inline-flex items-center gap-1">
-                  Hash
-                  <Tip
-                    title="Integrity Verification"
-                    points={[
-                      'SHA-256 hash recorded on-chain at upload',
-                      'Hash recalculated after download',
-                      'Match confirms file was not altered in transit',
-                    ]}
-                  />
-                </span>
-                <span>
-                  {hashMatch ? (
-                    <span className="inline-flex items-center gap-1.5 dark:text-slate-300 text-slate-600">
-                      SHA-256 verified
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 dark:text-slate-300 text-slate-600">
-                      SHA-256 mismatch
-                      <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                    </span>
-                  )}
-                </span>
-
-                {/* Stored (provider info) */}
-                {token.metadata.providerCount && (
+            {expired ? (
+              <p role="status" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                <Clock3 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                Access to this sample has expired. The share details and view history remain available.
+              </p>
+            ) : recipient ? (
+              <div className="space-y-3 border-t pt-5">
+                <h2 className="flex items-center gap-2 text-lg font-semibold" ref={fileHeading} tabIndex={-1}>
+                  {content ? <LockKeyholeOpen aria-hidden="true" className="h-5 w-5 text-primary" />
+                    : <FileLock2 aria-hidden="true" className="h-5 w-5 text-primary" />}
+                  {content ? 'Decrypted file' : 'Encrypted file'}
+                </h2>
+                {!content && (
                   <>
-                    <span className="dark:text-slate-500 text-slate-400 inline-flex items-center gap-1">
-                      Stored
-                      <Tip
-                        title="Storage Providers"
-                        points={[
-                          'Number of independent UHRP nodes hosting the file',
-                          'More providers = better availability',
-                          'If one goes offline, others still serve the data',
-                        ]}
-                      />
-                    </span>
-                    <span className="dark:text-slate-300 text-slate-600 inline-flex items-center gap-2 flex-wrap">
-                      {token.metadata.providerCount} provider{token.metadata.providerCount !== 1 ? 's' : ''}
-                      {(() => {
-                        const urls = token.metadata.providerUrls
-                        if (urls && urls.length > 0) {
-                          return urls.map((u: string, i: number) => (
-                            <span key={i} className="text-[11px] font-mono px-1.5 py-0.5 rounded dark:bg-slate-800 bg-slate-100 dark:text-slate-400 text-slate-500">{u}</span>
-                          ))
-                        }
-                        if (token.metadata.cdnUrl) {
-                          const origin = new URL(token.metadata.cdnUrl).origin
-                          return <span className="text-[11px] font-mono px-1.5 py-0.5 rounded dark:bg-slate-800 bg-slate-100 dark:text-slate-400 text-slate-500">{origin}</span>
-                        }
-                        return null
-                      })()}
-                    </span>
+                    <p className="hint">Check the full key with the sender. The app verifies the file, asks your wallet to decrypt it and reports the view to the demo server. The sender can see that report.</p>
+                    {error && <p role="alert" className="error-note">{error}</p>}
+                    {opening && report === 'idle' && <p className="hint" role="status">Check your wallet for a permission request.</p>}
+                    <Button className="w-full sm:w-auto" disabled={opening || report === 'pending' || report === 'failed'} onClick={decrypt}>
+                      {opening ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <LockKeyholeOpen aria-hidden="true" />}
+                      {opening ? 'Opening file…' : error ? 'Retry decryption' : 'Decrypt file'}
+                    </Button>
                   </>
                 )}
               </div>
-            </>
-          )}
-
-          {/* Download & Decrypt */}
-          <div className="border-t dark:border-slate-800/50 border-slate-200" />
-
-          {/* Progress steps */}
-          <div className="space-y-2">
-            {[
-              { id: 'downloading' as const, label: 'Downloading from UHRP' },
-              { id: 'verifying' as const, label: 'Verifying content hash' },
-              { id: 'decrypting' as const, label: 'Decrypting' },
-            ].map(({ id, label }, i) => {
-              const s = stepStatus(id)
-              return (
-                <motion.div
-                  key={id}
-                  className="flex items-center gap-3 text-sm"
-                  initial={{ opacity: 0, x: -12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: i * 0.1, duration: 0.4, ease }}
-                >
-                  <AnimatePresence mode="wait">
-                    {s === 'done' && (
-                      <motion.div
-                        key="done"
-                        initial={{ scale: 0, rotate: -90 }}
-                        animate={{ scale: 1, rotate: 0 }}
-                        transition={{ type: 'spring', stiffness: 300, damping: 15 }}
-                      >
-                        <CheckCircle2 className="w-5 h-5 text-emerald-500 flex-shrink-0" />
-                      </motion.div>
-                    )}
-                    {s === 'active' && (
-                      <motion.div key="active" initial={{ scale: 0 }} animate={{ scale: 1 }}>
-                        <Loader2 className="w-5 h-5 text-violet-400 animate-spin flex-shrink-0" />
-                      </motion.div>
-                    )}
-                    {s === 'pending' && (
-                      <Clock className="w-5 h-5 text-amber-500 flex-shrink-0" />
-                    )}
-                    {s === 'waiting' && (
-                      <Circle className="w-5 h-5 dark:text-slate-600 text-slate-300 flex-shrink-0" />
-                    )}
-                    {s === 'error' && (
-                      <motion.div
-                        key="error"
-                        initial={{ scale: 0, rotate: -90 }}
-                        animate={{ scale: 1, rotate: 0 }}
-                        transition={{ type: 'spring', stiffness: 300, damping: 15 }}
-                      >
-                        <XCircle className="w-5 h-5 text-rose-400 flex-shrink-0" />
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                  <span className={
-                    s === 'active'
-                      ? 'dark:text-white text-slate-900'
-                      : s === 'done'
-                        ? 'dark:text-slate-300 text-slate-600'
-                        : s === 'pending'
-                          ? 'text-amber-500'
-                          : 'dark:text-slate-600 text-slate-400'
-                  }>
-                    {label}
-                    {s === 'done' && <span className="dark:text-slate-500 text-slate-400 ml-2">done</span>}
-                    {s === 'done' && id === 'verifying' && hashMatch === false && (
-                      <span className="text-rose-400 ml-1">mismatch</span>
-                    )}
-                    {s === 'pending' && <span className="text-amber-500/70 ml-2">awaiting action</span>}
-                  </span>
-                </motion.div>
-              )
-            })}
-          </div>
-
-          {/* Decrypt button:shown after download + verify complete */}
-          {step === 'awaiting-decrypt' && (
-            <div className="flex justify-center pt-2">
-              <Button onClick={handleDecrypt} className="gap-2">
-                <Lock className="w-4 h-4" />
-                {token.status === 'decrypted' ? 'View File' : 'Decrypt File'}
-              </Button>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* File display */}
-      {imageUrl && (
-        <motion.div
-          initial={{ opacity: 0, filter: 'blur(8px)' }}
-          animate={{ opacity: 1, filter: 'blur(0px)' }}
-          transition={{ duration: 0.6, ease }}
-        >
-          <Card>
-            <CardContent className="pt-6 space-y-4">
-              {token.metadata.mimeType?.startsWith('image/') ? (
-                <div className="flex justify-center">
-                  <img
-                    src={imageUrl}
-                    alt={token.metadata.fileName || 'Decrypted file'}
-                    className="max-w-full max-h-[500px] rounded-lg ring-1 ring-violet-500/20"
-                  />
-                </div>
-              ) : token.metadata.mimeType === 'application/pdf' ? (
-                <iframe
-                  src={imageUrl}
-                  title={token.metadata.fileName || 'Decrypted PDF'}
-                  className="w-full h-[600px] rounded-lg ring-1 ring-violet-500/20"
-                />
-              ) : (
-                <p className="text-center text-sm dark:text-slate-400 text-slate-500">
-                  No inline preview available for this file type. Use the download button below.
-                </p>
-              )}
-              <div className="flex justify-center">
-                <a
-                  href={imageUrl}
-                  download={token.metadata.fileName || 'decrypted-file'}
-                  className="inline-flex items-center gap-2 text-sm text-violet-400 hover:text-violet-300 underline"
-                >
-                  <Download className="w-4 h-4" /> Download {token.metadata.fileName || 'file'}
-                </a>
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
-      )}
-
-      {/* View History */}
-      <Card>
-        <CardContent className="pt-6 text-sm">
-          <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-            View History
-          </span>
-
-          <div className="mt-3">
-            {viewsLoading ? (
-              <div className="flex items-center gap-2 dark:text-slate-400 text-slate-500">
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading view history…
-              </div>
-            ) : viewHistory.length === 0 ? (
-              <div className="py-8 flex flex-col items-center justify-center text-center">
-                <div className="w-10 h-10 rounded-xl bg-violet-500/10 flex items-center justify-center mb-3">
-                  <Eye className="w-5 h-5 text-violet-400" />
-                </div>
-                <p className="text-sm text-muted-foreground">No views recorded yet</p>
-              </div>
             ) : (
-              <div className="space-y-2">
-                {viewHistory.map((view, i) => {
-                  const viewerName = view.accessedBy ? viewNames.get(view.accessedBy) : null
-                  const viewerInitial = viewerName ? viewerName[0].toUpperCase() : '?'
-
-                  return (
-                    <div key={`${view.accessedBy}-${view.timestamp}-${i}`} className="flex items-center justify-between gap-4 py-1.5 border-b last:border-0 dark:border-slate-800/50 border-slate-200">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-7 h-7 rounded-full bg-gradient-to-br from-violet-500/20 to-indigo-500/20 text-violet-600 dark:text-violet-400 text-xs font-bold flex items-center justify-center shrink-0">
-                          {viewerInitial}
-                        </div>
-                        {view.accessedBy ? (
-                          <div className="min-w-0">
-                            {viewerName && (
-                              <div className="text-sm font-medium dark:text-slate-200 text-slate-700 truncate">
-                                {viewerName}
-                              </div>
-                            )}
-                            <div className="font-mono text-xs dark:text-slate-500 text-slate-400 truncate">
-                              {truncateKey(view.accessedBy)}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-xs italic dark:text-slate-500 text-slate-400">Unknown viewer</span>
-                        )}
-                      </div>
-                      <span className="text-xs dark:text-slate-500 text-slate-400 shrink-0">
-                        {view.timestamp ? formatTimestamp(view.timestamp) : '—'}
-                      </span>
-                    </div>
-                  )
-                })}
+              <p className="info-note">Only the recipient can open the file here. Check the view history below for reports from their wallet.</p>
+            )}
+            {report === 'pending' && <p className="hint flex items-center gap-2" role="status">
+              <LoaderCircle aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" /> Saving view report…
+            </p>}
+            {report === 'failed' && (
+              <div className="error-note space-y-3" role="alert">
+                <p>Your file opened but the view report is unconfirmed. The inbox and audit may be out of date.</p>
+                <Button variant="outline" onClick={saveReport}>Retry view report</Button>
               </div>
             )}
-          </div>
-        </CardContent>
-      </Card>
+            {report === 'saved' && <p className="success-note flex items-start gap-2" role="status">
+              <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0" /> View reported to the demo server.
+            </p>}
+            {content && !expired && <DecryptedFile {...content} hide={hide} />}
+          </section>
+          <ViewHistory history={history} names={names} />
+        </div>
 
-      {error && (
-        <Card className="border-rose-500/20 bg-rose-500/5">
-          <CardContent className="pt-6 text-sm text-rose-400">{error}</CardContent>
-        </Card>
-      )}
-    </motion.div>
+        <div className="min-w-0 space-y-5">
+          <section className="panel space-y-4" aria-labelledby="share-details">
+            <h2 className="text-lg font-semibold" id="share-details">Share details</h2>
+            <dl className="space-y-4 text-sm">
+              <div className="space-y-1">
+                <dt className="text-muted-foreground">Shared</dt>
+                <dd className="font-medium"><time dateTime={new Date(token.createdAt).toISOString()}>{formatTimestamp(token.createdAt)}</time></dd>
+              </div>
+              <div className="space-y-1">
+                <dt className="text-muted-foreground">Requested expiry</dt>
+                <dd className="font-medium"><time dateTime={new Date(token.expiresAt).toISOString()}>{formatTimestamp(token.expiresAt)}</time></dd>
+              </div>
+              <div className="space-y-2 border-t pt-4">
+                <dt className="font-medium">Share ID</dt>
+                <dd><CopyValue value={shareId} label="share ID" /></dd>
+              </div>
+              <div className="space-y-2">
+                <dt className="font-medium">Your wallet <span className="font-normal text-muted-foreground">· {recipient ? 'Recipient' : 'Sender'} · BSV {token.network ?? 'testnet'}</span></dt>
+                <dd><CopyValue value={recipient ? recipientKey : senderKey} label="your public key" /></dd>
+              </div>
+            </dl>
+            {token.proof && (recipient || expired) && <div className="border-t pt-4"><ProofDetails proof={token.proof} network={token.network} /></div>}
+          </section>
+          {!recipient && !expired && <ReceiptActions token={token} onProofChange={onChange} />}
+        </div>
+      </div>
+    </div>
   )
 }

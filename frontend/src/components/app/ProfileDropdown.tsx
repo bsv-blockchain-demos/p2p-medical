@@ -1,117 +1,110 @@
 import { useState, useRef, useEffect } from 'react'
-import { Copy, Check, RotateCcw, ChevronDown, Link, LogOut } from 'lucide-react'
+import { AlertTriangle, ChevronDown, LogOut, RotateCcw } from 'lucide-react'
+import { useLocation } from 'react-router-dom'
 import { useWallet } from '@/context/WalletContext'
+import { Button } from '@/components/ui/button'
+import { CopyValue } from '@/components/ui/CopyValue'
+import { Modal } from '@/components/ui/Modal'
 
 export default function ProfileDropdown() {
-  const { identityKey, profile, resetProfile, disconnect } = useWallet()
+  const { identityKey, profile, network, disconnect, resetProfile } = useWallet()
+  const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [error, setError] = useState(false)
+  const [resetting, setResetting] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
 
+  useEffect(() => { setOpen(false) }, [pathname])
   useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+    if (!open) return
+    function closeOutside(event: Event) {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false)
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
         setOpen(false)
+        toggle.current?.focus()
       }
     }
-    function handleEscape(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    if (open) {
-      document.addEventListener('mousedown', handleClickOutside)
-      document.addEventListener('keydown', handleEscape)
-    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('focusin', closeOutside)
+    document.addEventListener('keydown', escape)
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside)
-      document.removeEventListener('keydown', handleEscape)
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('focusin', closeOutside)
+      document.removeEventListener('keydown', escape)
     }
   }, [open])
 
-  if (!profile) return null
+  if (!profile || !identityKey) return null
 
-  const roleLabel = profile.role === 'doctor' ? 'Doctor' : 'Patient'
-
-  async function copyKey() {
-    if (!identityKey) return
-    await navigator.clipboard.writeText(identityKey)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  function closeReset() {
+    setConfirming(false)
+    setError(false)
+    toggle.current?.focus()
   }
+
+  async function reset() {
+    if (resetting) return
+    setError(false)
+    setResetting(true)
+    try {
+      await resetProfile()
+    } catch {
+      setError(true)
+    } finally {
+      setResetting(false)
+    }
+  }
+
+  const initials = profile.name.split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase()
 
   return (
     <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm font-medium transition-colors dark:hover:bg-slate-800/60 hover:bg-slate-100"
-      >
-        <span className="dark:text-slate-200 text-slate-700">{profile.name}</span>
-        <span className="text-xs font-medium px-1.5 py-0.5 rounded-full border dark:border-slate-700 border-slate-300 dark:text-slate-300 text-slate-600 dark:bg-slate-800/50 bg-slate-100">
-          {roleLabel}
-        </span>
-        <ChevronDown className={`w-3.5 h-3.5 dark:text-slate-400 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-
+      <Button ref={toggle} className="gap-2 pl-1 pr-1.5" variant="ghost" aria-label={'Profile for ' + profile.name}
+        aria-expanded={open} aria-controls={open ? 'profile-options' : undefined}
+        onClick={() => setOpen(!open)}>
+        <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-secondary text-sm font-bold text-secondary-foreground before:content-[attr(data-initials)]" aria-hidden="true" data-initials={initials} />
+        <span className="hidden max-w-[7rem] truncate sm:block">{profile.name}</span>
+        <ChevronDown aria-hidden="true" className="h-4 w-4" />
+      </Button>
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-80 rounded-xl border dark:border-slate-800 border-slate-200 dark:bg-slate-900 bg-white shadow-lg shadow-black/10 z-50">
-          <div className="px-3 pt-3 pb-2 flex items-center gap-2">
-            <Link className="w-3.5 h-3.5 text-emerald-500" />
-            <span className="text-xs font-medium text-emerald-500">Wallet Connected</span>
+        <div id="profile-options" className="panel absolute right-0 top-full z-40 mt-2 max-h-[65dvh] w-[min(21.5rem,calc(100vw-36px))] space-y-4 overflow-auto shadow-xl sm:p-5">
+          <div>
+            <p className="font-bold">{profile.name}</p>
+            <p className="hint mt-0.5 capitalize">{profile.role} · {network}</p>
           </div>
-
-          <div className="border-t dark:border-slate-800 border-slate-200" />
-
-          <div className="p-3">
-            <p className="text-xs font-medium dark:text-slate-400 text-slate-500 mb-1.5">Identity Key</p>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 text-xs font-mono dark:text-violet-400 text-violet-600 dark:bg-slate-800/50 bg-slate-50 border dark:border-slate-700/50 border-slate-200 px-2.5 py-1.5 rounded-lg break-all leading-relaxed">
-                {identityKey}
-              </code>
-              <button
-                onClick={copyKey}
-                className="shrink-0 p-1.5 rounded-md dark:hover:bg-slate-800 hover:bg-slate-100 transition-colors"
-                title="Copy key"
-              >
-                {copied ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5 dark:text-slate-400 text-slate-500" />
-                )}
-              </button>
-            </div>
+          <div>
+            <p className="mb-2 text-sm font-semibold">Public identity key</p>
+            <CopyValue label="identity key" value={identityKey} />
           </div>
-
-          <div className="border-t dark:border-slate-800 border-slate-200" />
-
-          <div className="p-1.5">
-            <button
-              onClick={async () => {
-                if (window.confirm('Reset your profile? You can re-register with a different role.')) {
-                  await resetProfile()
-                  setOpen(false)
-                }
-              }}
-              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-rose-500 dark:hover:bg-rose-500/10 hover:bg-rose-50 transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset Profile
-            </button>
-          </div>
-
-          <div className="border-t dark:border-slate-800 border-slate-200" />
-
-          <div className="p-1.5">
-            <button
-              onClick={() => {
-                disconnect()
-                setOpen(false)
-              }}
-              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm dark:text-slate-400 text-slate-500 dark:hover:bg-slate-800 hover:bg-slate-100 transition-colors"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Logout
-            </button>
+          <div className="border-t pt-2">
+            <p className="hint px-2.5 py-1">Log out to change networks or wallets.</p>
+            <Button variant="ghost" className="w-full justify-start px-2.5 text-muted-foreground"
+              onClick={() => { toggle.current?.focus(); setOpen(false); setConfirming(true) }}>
+              <RotateCcw aria-hidden="true" /> Reset profile
+            </Button>
+            <Button variant="ghost" className="w-full justify-start px-2.5" onClick={disconnect}>
+              <LogOut aria-hidden="true" /> Log out
+            </Button>
           </div>
         </div>
+      )}
+      {confirming && (
+        <Modal titleId="reset-title" onDismiss={closeReset} busy={resetting}>
+          <div className="space-y-4 p-6">
+            <span className="icon-tile bg-amber-100 text-amber-900"><AlertTriangle aria-hidden="true" /></span>
+            <h2 id="reset-title" className="text-2xl font-bold">Reset your demo profile?</h2>
+            <p className="hint">This removes your name and role from the {network} directory and clears any unsent selections. Existing shares and view reports will remain linked to your wallet. You’ll need to create a new profile to continue.</p>
+            {error && <p className="error-note" role="alert">Could not confirm the reset. Check your connection and retry.</p>}
+            <div className="flex flex-wrap justify-end gap-3 pt-2">
+              <Button variant="outline" disabled={resetting} onClick={closeReset}>Cancel</Button>
+              <Button variant="destructive" disabled={resetting} onClick={reset}>{resetting ? 'Resetting…' : 'Reset profile'}</Button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   )

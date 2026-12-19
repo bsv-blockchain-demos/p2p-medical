@@ -3,22 +3,22 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-all duration-200 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
+  'inline-flex max-w-full shrink-0 items-center justify-center gap-2 rounded-[10px] text-center text-sm font-semibold leading-5 transition-[background-color,border-color,box-shadow,color,transform] duration-150 motion-safe:active:enabled:scale-[0.985] disabled:cursor-not-allowed disabled:shadow-none [&>svg]:shrink-0 [&>svg:not([class*=h-])]:h-[18px] [&>svg:not([class*=w-])]:w-[18px]',
   {
     variants: {
       variant: {
-        default: 'bg-violet-500 text-white dark:text-slate-950 hover:bg-violet-400 hover:shadow-[0_0_20px_rgba(139,92,246,0.3)]',
-        destructive: 'bg-rose-500/10 text-rose-400 border border-rose-500/20 hover:bg-rose-500/20',
-        outline: 'border dark:border-slate-700 border-slate-300 bg-transparent hover:border-violet-500/30 hover:bg-violet-500/5',
-        secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-        ghost: 'hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-foreground',
-        link: 'text-violet-400 underline-offset-4 hover:underline',
+        default: 'bg-primary text-primary-foreground shadow-[0_2px_4px_rgb(20_71_163_/_12%)] enabled:hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:ring-1 disabled:ring-inset disabled:ring-border',
+        destructive: 'bg-destructive text-destructive-foreground enabled:hover:bg-destructive/90 disabled:opacity-60',
+        outline: 'border border-input bg-card text-foreground shadow-sm enabled:hover:border-primary/60 enabled:hover:bg-secondary enabled:hover:text-primary disabled:opacity-60',
+        secondary: 'bg-secondary text-secondary-foreground enabled:hover:bg-primary/15 disabled:opacity-60',
+        ghost: 'enabled:hover:bg-secondary enabled:hover:text-primary disabled:opacity-60',
+        link: 'text-primary underline-offset-4 enabled:hover:underline disabled:opacity-60',
       },
       size: {
-        default: 'h-10 px-4 py-2',
-        sm: 'h-9 rounded-md px-3',
-        lg: 'h-11 rounded-md px-8',
-        icon: 'h-10 w-10',
+        default: 'min-h-11 px-4 py-2.5',
+        sm: 'min-h-10 px-3 py-2',
+        lg: 'min-h-[52px] px-6 py-3.5 text-base',
+        icon: 'h-11 w-11',
       },
     },
     defaultVariants: {

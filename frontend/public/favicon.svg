@@ -1,15 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#8b5cf6"/>
-      <stop offset="100%" stop-color="#4f46e5"/>
+    <linearGradient id="mark" x1=".2" y1="0" x2=".85" y2="1">
+      <stop stop-color="#3489ff"/><stop offset="1" stop-color="#1745d9"/>
     </linearGradient>
   </defs>
-  <rect width="32" height="32" rx="7" fill="url(#g)"/>
-  <!-- File -->
-  <path d="M10 6h8l5 5v14a2 2 0 01-2 2H10a2 2 0 01-2-2V8a2 2 0 012-2z" fill="none" stroke="white" stroke-width="1.4" stroke-linejoin="round"/>
-  <path d="M18 6v5h5" fill="none" stroke="white" stroke-width="1.4" stroke-linejoin="round"/>
-  <!-- Lock -->
-  <rect x="12" y="17" width="8" height="6" rx="1.2" fill="none" stroke="white" stroke-width="1.4"/>
-  <path d="M14 17v-2a2 2 0 014 0v2" fill="none" stroke="white" stroke-width="1.4" stroke-linecap="round"/>
+  <path fill="url(#mark)" d="M16 1h8a4 4 0 0 1 4 4v7h7a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-7v7a4 4 0 0 1-4 4h-8a4 4 0 0 1-4-4v-7H5a4 4 0 0 1-4-4v-8a4 4 0 0 1 4-4h7V5a4 4 0 0 1 4-4Z"/>
+  <path d="M6 20h7l3-6 5 13 4-10 2 3h7" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>

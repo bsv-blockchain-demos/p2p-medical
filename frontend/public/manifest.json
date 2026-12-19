@@ -1,0 +1,97 @@
+{
+  "name": "P2P Medical Demo",
+  "metanet": {
+    "groupPermissions": {
+      "protocolPermissions": [
+        {
+          "protocolID": [
+            1,
+            "demo wallet login"
+          ],
+          "description": "Sign a one-time demo sign-in challenge"
+        },
+        {
+          "protocolID": [
+            1,
+            "demo file signature"
+          ],
+          "description": "Authenticate encrypted shares"
+        },
+        {
+          "protocolID": [
+            1,
+            "demo encrypted file"
+          ],
+          "description": "Encrypt or decrypt synthetic files"
+        },
+        {
+          "protocolID": [
+            1,
+            "demo encrypted details"
+          ],
+          "description": "Encrypt or decrypt file details"
+        },
+        {
+          "protocolID": [
+            1,
+            "demo file proof"
+          ],
+          "description": "Sign an optional commitment on the selected BSV network"
+        }
+      ],
+      "basketAccess": [
+        {
+          "basket": "demo proofs",
+          "description": "Store optional proofs on the selected BSV network"
+        }
+      ]
+    }
+  },
+  "babbage": {
+    "groupPermissions": {
+      "protocolPermissions": [
+        {
+          "protocolID": [
+            1,
+            "demo wallet login"
+          ],
+          "description": "Sign a one-time demo sign-in challenge"
+        },
+        {
+          "protocolID": [
+            1,
+            "demo file signature"
+          ],
+          "description": "Authenticate encrypted shares"
+        },
+        {
+          "protocolID": [
+            1,
+            "demo encrypted file"
+          ],
+          "description": "Encrypt or decrypt synthetic files"
+        },
+        {
+          "protocolID": [
+            1,
+            "demo encrypted details"
+          ],
+          "description": "Encrypt or decrypt file details"
+        },
+        {
+          "protocolID": [
+            1,
+            "demo file proof"
+          ],
+          "description": "Sign an optional commitment on the selected BSV network"
+        }
+      ],
+      "basketAccess": [
+        {
+          "basket": "demo proofs",
+          "description": "Store optional proofs on the selected BSV network"
+        }
+      ]
+    }
+  }
+}

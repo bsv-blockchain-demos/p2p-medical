@@ -1,60 +1,78 @@
 services:
-  # Frontend - Vite dev server
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
+      args:
+        VITE_UHRP_PROVIDERS: "${VITE_UHRP_PROVIDERS:-}"
+        VITE_MAINNET_UHRP_PROVIDERS: "${VITE_MAINNET_UHRP_PROVIDERS:-}"
     ports:
-      - "${FRONTEND_PORT:-3000}:3000"
-    environment:
-      - VITE_API_URL=http://localhost:3001
-      - VITE_UHRP_PROVIDERS=https://go-uhrp-us-1.bsvblockchain.tech,https://nanostore.babbage.systems
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     depends_on:
-      - backend
-    volumes:
-      - ./frontend/src:/app/src
+      backend:
+        condition: service_healthy
 
-  # Backend - Express overlay engine
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    ports:
-      - "3001:3001"
+    build: ./backend
     environment:
-      - PORT=3001
-      - MONGO_URL=mongodb://mongodb:27017
-      - DB_NAME=p2p_medical
-      - BHS_URL=http://bhs:8080
-      - ARC_URL=https://api.taal.com/arc
-      - ARC_API_KEY=${ARC_API_KEY:-}
+      HOST: 0.0.0.0
+      PORT: "3001"
+      APP_ORIGIN: "${APP_ORIGIN:-http://localhost:${FRONTEND_PORT:-3000}}"
+      MONGO_URL_FILE: /run/database/uri
+      DB_NAME: p2p_medical_demo
+      BSV_NETWORK: "${BSV_NETWORK:-both}"
+      BSV_TESTNET_BROADCASTER_URL: "${BSV_TESTNET_BROADCASTER_URL:-${BSV_BROADCASTER_URL:-}}"
+      BSV_MAINNET_BROADCASTER_URL: "${BSV_MAINNET_BROADCASTER_URL:-}"
+    volumes:
+      - demo_database_credentials:/run/database:ro
+    networks: [default, database]
     depends_on:
       mongodb:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
-  # MongoDB - overlay state storage
   mongodb:
     image: mongo:7
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongodb_data:/data/db
-    healthcheck:
-      test: echo 'db.runCommand("ping").ok' | mongosh --quiet
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # Block Headers Service - SPV chain validation
-  bhs:
-    image: bsvb/block-headers-service:latest
-    ports:
-      - "8080:8080"
+    networks: [database]
+    # Give MongoDB and the backend's node group access to the URI on a private volume.
+    entrypoint:
+      - bash
+      - -ec
+      - |
+        chown mongodb:1000 /run/database
+        chmod 2750 /run/database
+        exec docker-entrypoint.sh mongod --auth
     environment:
-      - DB_MODE=sqlite
+      MONGO_INITDB_DATABASE: p2p_medical_demo
+    configs:
+      - source: initialise_database
+        target: /docker-entrypoint-initdb.d/01-demo.js
     volumes:
-      - bhs_data:/app/data
+      - demo_mongodb_data:/data/db
+      - demo_database_credentials:/run/database
+    healthcheck:
+      # The first-run bootstrap process listens on loopback only.
+      test: ["CMD", "mongosh", "--host", "mongodb", "--quiet", "--eval", "quit(db.runCommand({ ping: 1 }).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+configs:
+  initialise_database:
+    content: |
+      const password = require('crypto').randomBytes(32).toString('hex')
+      const name = db.getName()
+      db.createUser({ user: 'demo', pwd: password, roles: [{ role: 'readWrite', db: name }] })
+      const uri = 'mongodb://demo:' + password + '@mongodb:27017/' + name
+      require('fs').writeFileSync('/run/database/uri', uri, { mode: 0o440 })
+
+networks:
+  database:
+    internal: true
 
 volumes:
-  mongodb_data:
-  bhs_data:
+  demo_mongodb_data:
+  demo_database_credentials:

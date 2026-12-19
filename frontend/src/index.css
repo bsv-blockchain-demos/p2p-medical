@@ -5,118 +5,152 @@
 @layer base {
   :root {
     color-scheme: light;
-
-    --background: 0 0% 100%;
-    --foreground: 224 71.4% 4.1%;
+    --background: 216 47% 97%;
+    --foreground: 219 61% 15%;
     --card: 0 0% 100%;
-    --card-foreground: 224 71.4% 4.1%;
-    --primary: 263 70% 50.4%;
+    --card-foreground: var(--foreground);
+    --primary: 221 82% 49%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 14.3% 95.9%;
-    --secondary-foreground: 220.9 39.3% 11%;
-    --muted: 220 14.3% 95.9%;
-    --muted-foreground: 220 8.9% 46.1%;
-    --accent: 220 14.3% 95.9%;
-    --accent-foreground: 220.9 39.3% 11%;
-    --destructive: 0 84.2% 60.2%;
+    --secondary: 218 100% 96%;
+    --secondary-foreground: 222 78% 42%;
+    --muted: 218 40% 96%;
+    --muted-foreground: 217 22% 38%;
+    --accent: var(--secondary);
+    --accent-foreground: var(--secondary-foreground);
+    --destructive: 348 79% 41%;
     --destructive-foreground: 0 0% 100%;
-    --border: 220 13% 91%;
-    --input: 220 13% 91%;
-    --ring: 263 70% 50.4%;
+    --border: 216 36% 88%;
+    --input: 216 26% 72%;
+    --ring: 221 83% 49%;
     --radius: 0.75rem;
+    --panel-shadow: 0 2px 4px rgb(21 51 105 / 3%), 0 8px 26px rgb(21 51 105 / 3%);
+    --banner: #eaf2ff;
+    --banner-text: #1b447e;
   }
 
   .dark {
     color-scheme: dark;
-
-    --background: 224 71.4% 4.1%;
-    --foreground: 210 40% 98%;
-    --card: 224 71.4% 6.1%;
-    --card-foreground: 210 40% 98%;
-    --primary: 263 70% 50.4%;
-    --primary-foreground: 224 71.4% 4.1%;
-    --secondary: 215 27.9% 16.9%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 215 27.9% 16.9%;
-    --muted-foreground: 217.9 10.6% 64.9%;
-    --accent: 215 27.9% 16.9%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 55.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 215 27.9% 16.9%;
-    --input: 215 27.9% 16.9%;
-    --ring: 263 70% 50.4%;
+    --background: 221 52% 8%;
+    --foreground: 215 60% 96%;
+    --card: 219 43% 13%;
+    --primary: 215 100% 74%;
+    --primary-foreground: 219 77% 12%;
+    --secondary: 219 50% 22%;
+    --secondary-foreground: 215 100% 81%;
+    --muted: 217 38% 18%;
+    --muted-foreground: 216 29% 74%;
+    --destructive: 348 100% 78%;
+    --destructive-foreground: 348 74% 12%;
+    --border: 218 32% 25%;
+    --input: 217 25% 44%;
+    --ring: 215 100% 77%;
+    --panel-shadow: 0 4px 18px rgb(1 10 21 / 12%);
+    --banner: #162d50;
+    --banner-text: #cedfff;
   }
-}
 
-@layer base {
-  * {
-    @apply border-border;
+  * { @apply border-border; }
+  html {
+    scroll-padding-top: 5rem;
+    -webkit-text-size-adjust: 100%;
   }
   body {
-    @apply bg-background text-foreground;
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    @apply bg-background font-sans text-foreground antialiased;
+    line-height: 1.55;
   }
-  code, .font-mono {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  h1, h2, h3 { letter-spacing: -.028em; text-wrap: balance; }
+  h1, h2, h3, p, dd, button, li, label { overflow-wrap: anywhere; }
+  a, button, summary, input, select { touch-action: manipulation; scroll-margin-block: 1rem; }
+  summary { cursor: pointer; }
+  input[type=checkbox], input[type=radio] {
+    @apply h-[18px] w-[18px] shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed;
+  }
+  :focus-visible { @apply outline outline-[3px] outline-offset-[3px] outline-ring; }
+  :where(h1, h2, main, section)[tabindex="-1"]:focus { outline: none; }
+  button, a, input, select { -webkit-tap-highlight-color: transparent; }
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  @media (forced-colors: active) {
+    button, a[href], select { outline: 1px solid ButtonText; }
+    select { appearance: auto !important; }
+    :focus-visible { outline: 3px solid Highlight !important; }
   }
 }
 
-@layer utilities {
-  .glass {
-    @apply dark:bg-slate-900/50 bg-white/60 backdrop-blur-sm border dark:border-slate-800/60 border-slate-200/80;
+@layer components {
+  .site-width {
+    width: min(1160px, 100% - clamp(32px, 10vw, 144px));
+    margin-inline: auto;
   }
-  .glow-violet {
-    box-shadow: 0 0 20px rgba(139, 92, 246, 0.15), 0 0 40px rgba(139, 92, 246, 0.05);
+  .app-width {
+    width: min(1080px, 100% - clamp(32px, 7vw, 112px));
+    margin-inline: auto;
   }
-  .bg-grid {
-    background-image:
-      linear-gradient(to right, rgba(139, 92, 246, 0.03) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(139, 92, 246, 0.03) 1px, transparent 1px);
-    background-size: 60px 60px;
+  header .app-width { container-type: inline-size; }
+  @container (width < 17rem) {
+    .brand span { display: none; }
   }
-  .bg-grid-atmospheric {
-    background-image:
-      linear-gradient(to right, rgba(139, 92, 246, 0.03) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(139, 92, 246, 0.03) 1px, transparent 1px);
-    background-size: 60px 60px;
-    -webkit-mask-image: radial-gradient(ellipse at center, black 30%, transparent 70%);
-    mask-image: radial-gradient(ellipse at center, black 30%, transparent 70%);
+  @container (width < 20.75rem) {
+    .compact-wordmark { display: none; }
   }
-  .text-gradient {
-    @apply bg-clip-text text-transparent bg-gradient-to-r from-violet-400 to-indigo-400;
+  @container (width < 25rem) {
+    .registration-header .compact-wordmark { display: none; }
   }
-  .text-gradient-hero {
-    @apply bg-clip-text text-transparent;
-    background-image: linear-gradient(135deg, #a78bfa 0%, #818cf8 40%, #c084fc 100%);
+  .demo-strip {
+    @apply sticky top-0 z-50 flex items-center justify-center gap-2 px-4 py-2 text-center text-xs font-medium leading-[18px] sm:text-[13px];
+    background: var(--banner);
+    color: var(--banner-text);
   }
-  .shimmer {
-    position: relative;
-    overflow: hidden;
+  @media (max-height: 460px), (max-width: 340px) {
+    .demo-strip { position: static; }
   }
-  .shimmer::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent);
-    animation: shimmer-sweep 2.5s ease-in-out infinite;
+  .skip-link {
+    @apply fixed left-4 top-3 z-[100] -translate-y-[180%] rounded-md bg-card px-5 py-3 font-semibold text-primary shadow-md focus:translate-y-0;
   }
-  .glass-deep {
-    @apply dark:bg-slate-900/70 bg-white/70 backdrop-blur-md border dark:border-violet-500/10 border-violet-200/30;
-    box-shadow: inset 0 1px 0 0 rgba(139, 92, 246, 0.05);
+  .page-heading { @apply text-[1.8rem] font-bold leading-tight tracking-[-.04em] sm:text-[2.125rem]; }
+  .page-subtitle { text-wrap: pretty; @apply mt-1.5 max-w-[68ch] text-[.9375rem] leading-relaxed text-muted-foreground sm:text-base; }
+  .eyebrow { @apply text-xs font-bold uppercase leading-5 tracking-[.11em] text-secondary-foreground; }
+  .panel {
+    @apply min-w-0 rounded-[18px] border bg-card p-4 text-card-foreground sm:p-6;
+    box-shadow: var(--panel-shadow);
+    overflow-wrap: anywhere;
   }
-  .noise::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    opacity: 0.025;
-    pointer-events: none;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-    background-repeat: repeat;
-    background-size: 200px 200px;
+  .form-control {
+    @apply block min-h-11 w-full min-w-0 rounded-[10px] border border-input bg-card px-3.5 py-2.5 text-base font-normal leading-6 text-foreground transition-colors placeholder:text-muted-foreground enabled:hover:border-muted-foreground focus:border-primary focus:outline-none focus:ring-[3px] focus:ring-primary/20 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-destructive/20 sm:text-[.9375rem];
   }
-  .glow-line {
-    height: 1px;
-    background: linear-gradient(90deg, transparent, rgba(139, 92, 246, 0.3), transparent);
+  .step-number { @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-secondary text-sm font-bold tabular-nums tracking-normal text-secondary-foreground; }
+  .icon-tile { @apply inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px] bg-secondary text-primary; }
+  .hint { @apply text-sm leading-relaxed text-muted-foreground; }
+  .check-label {
+    @apply flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-3 text-sm font-medium leading-relaxed transition-colors hover:border-primary/50 has-[:checked]:border-primary/50 has-[:checked]:bg-secondary/60 has-[:disabled]:cursor-not-allowed;
+  }
+  .check-label input { @apply mt-0.5; }
+  .key-value { @apply block min-w-0 select-all break-all rounded-lg border bg-muted px-3 py-2.5 font-mono text-xs leading-relaxed; }
+  .text-link { @apply rounded-sm font-semibold text-primary underline decoration-primary/40 underline-offset-[3px] hover:decoration-current; }
+  .error-note, .info-note, .success-note {
+    @apply rounded-xl border px-4 py-3 text-sm leading-relaxed;
+    overflow-wrap: anywhere;
+  }
+  .error-note { @apply border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200; }
+  .info-note { @apply border-primary/15 bg-secondary/70 text-secondary-foreground; }
+  .success-note { @apply border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200; }
+  :is(.error-note, .success-note, .info-note) .text-link { @apply text-inherit decoration-current; }
+  .modal {
+    @apply m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto overscroll-contain rounded-3xl border bg-card p-0 text-foreground shadow-2xl;
+  }
+  .modal::backdrop { background: rgb(5 22 50 / 46%); backdrop-filter: blur(5px); }
+  body:has(.modal[open]) { overflow: hidden; }
+  @media (prefers-reduced-motion: no-preference) {
+    .modal[open] { animation: show-dialog .18s ease-out; }
+    @keyframes show-dialog { from { opacity: 0; transform: translateY(6px); } }
   }
 }

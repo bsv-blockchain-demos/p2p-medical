@@ -1,501 +1,166 @@
-import type { SecurityLevel, CreateActionResult } from '@bsv/sdk'
-import { getWallet } from './wallet'
-import { PushDrop, Transaction } from '@bsv/sdk'
+import { PushDrop, Transaction, Utils, type WalletClient } from '@bsv/sdk'
+import { api, request } from './api'
+import { encode, hashContent, shareMessage, signShare, verifyShare } from './crypto'
+import { validateFile } from './files'
+import { downloadContent, storageAttempt, validateSelection } from './storage'
+import { checkedWallet, getActiveNetwork, getIdentityKey } from './wallet'
+import type { UserProfile } from './identity'
+import type { ApprovePayment, FileMetadata, MedicalToken, Page, Proof, SendStage, ShareAttempt, ShareInput, ShareRecord, ViewEvent } from './types'
 
-const PROTOCOL_PREFIX = 'p2p medical'
-const PROTOCOL_ID: [SecurityLevel, string] = [1 as SecurityLevel, PROTOCOL_PREFIX]
-const TOPIC = 'tm_medical_token'
-const BASKET = 'medical_tokens'
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001'
+export { sendNotification as notifyRecipient } from './messagebox'
 
-export interface MedicalTokenFields {
-  eventType: 'upload' | 'decrypted'
-  contentHash: string
-  uhrpUrl: string
-  senderKey: string
-  recipientKey: string
-  metadata: {
-    fileType: string
-    bodyPart?: string
-    fileName?: string
-    mimeType: string
-    fileSizeBytes: number
-    retentionExpiry?: number
-    providerCount?: number
-    providerUrls?: string[]
-    cdnUrl?: string
-  }
-  keyID: string
-}
-
-export interface MedicalToken extends MedicalTokenFields {
-  txid: string
-  vout: number
-  status: 'encrypted' | 'decrypted'
-  timestamp: number
-}
-
-function encodeFields(fields: MedicalTokenFields): number[][] {
-  const encoder = new TextEncoder()
-  return [
-    Array.from(encoder.encode(PROTOCOL_PREFIX)),
-    Array.from(encoder.encode(fields.eventType)),
-    Array.from(encoder.encode(fields.contentHash)),
-    Array.from(encoder.encode(fields.uhrpUrl)),
-    Array.from(encoder.encode(fields.senderKey)),
-    Array.from(encoder.encode(fields.recipientKey)),
-    Array.from(encoder.encode(JSON.stringify(fields.metadata))),
-    Array.from(encoder.encode(fields.keyID)),
-    Array.from(encoder.encode(String(Date.now()))),
-  ]
-}
-
-async function shareTokenDirect(fields: MedicalTokenFields, txid: string): Promise<void> {
-  const res = await fetch(`${API_URL}/api/tokens/share`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      txid,
-      eventType: fields.eventType,
-      contentHash: fields.contentHash,
-      uhrpUrl: fields.uhrpUrl,
-      senderKey: fields.senderKey,
-      recipientKey: fields.recipientKey,
-      metadata: fields.metadata,
-      keyID: fields.keyID,
-    }),
-  })
-  if (!res.ok) {
-    throw new Error(`Token share failed: ${res.status} ${res.statusText}`)
-  }
-}
-
-export async function mintUploadToken(
-  fields: MedicalTokenFields,
-): Promise<CreateActionResult> {
-  const wallet = getWallet()
-  const pushDrop = new PushDrop(wallet)
-
-  const lockingScript = await pushDrop.lock(
-    encodeFields(fields),
-    PROTOCOL_ID,
-    fields.contentHash, // keyID for PushDrop key derivation
-    fields.recipientKey, // counterparty
-  )
-
-  const result = await wallet.createAction({
-    description: `Share medical image`,
-    outputs: [
-      {
-        lockingScript: lockingScript.toHex(),
-        satoshis: 1,
-        outputDescription: 'Medical upload token',
-        basket: BASKET,
-        tags: ['p2p medical', fields.metadata.fileType],
-      },
-    ],
-  })
-
-  return result
-}
-
-export async function broadcastToken(
-  fields: MedicalTokenFields,
-  mintResult: CreateActionResult,
-  txid: string,
-): Promise<void> {
-  // 1. Record to backend audit trail + doctor inbox
-  if (txid) {
-    await shareTokenDirect(fields, txid)
-  }
-
-  // 2. Broadcast tx to miners (ARC) + overlay network
-  if (!mintResult.tx) {
-    throw new Error('No transaction in mint result — cannot broadcast')
-  }
-
-  const tx = Transaction.fromAtomicBEEF(mintResult.tx)
-
-  // 2a. Collect ALL ancestor txs from the BEEF that need broadcasting
-  // Walk the full tree: any sourceTransaction without merklePath is unconfirmed
-  // Collect ALL unconfirmed ancestors in topological order (parents before children)
-  const ancestorMap = new Map<string, Transaction>()
-  function collectAncestors(t: Transaction, depth: number) {
-    for (const input of t.inputs) {
-      if (input.sourceTransaction) {
-        const id = input.sourceTransaction.id('hex')
-        const hasMerkle = !!input.sourceTransaction.merklePath
-        console.log(`  ancestor ${id.slice(0, 12)}... merkle=${hasMerkle}`)
-        if (!hasMerkle && !ancestorMap.has(id)) {
-          collectAncestors(input.sourceTransaction, depth + 1) // recurse deeper FIRST
-          ancestorMap.set(id, input.sourceTransaction) // then add this one (topo order)
-        }
-      }
-    }
-  }
-  collectAncestors(tx, 1)
-  const parentHexes = [...ancestorMap.values()].map((t) => t.toHex())
-
-  // Broadcast parents first via GorillaPool (no auth, fast), then broadcast our tx
-  // This ensures nodes have the parent UTXOs before seeing the child tx
-  const broadcastRawToArc = async (hex: string, label: string) => {
-    try {
-      const res = await fetch('https://arc.gorillapool.io/v1/tx', {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: hex,
+export function createShareAttempt(input: ShareInput): ShareAttempt {
+  const { file, recipientKey, fileType, retentionPeriod } = input
+  const ids = [...input.providers]
+  const shareId = crypto.randomUUID()
+  const senderKey = getIdentityKey()
+  const network = getActiveNetwork()
+  const expiresAt = Date.now() + retentionPeriod * 60_000
+  const upload = storageAttempt(network)
+  let data: Uint8Array | undefined
+  let signed: Omit<ShareRecord, 'createdAt'> | undefined
+  let inFlight: Promise<MedicalToken> | undefined
+  async function perform(stage: (s: SendStage) => void, approve?: ApprovePayment): Promise<MedicalToken> {
+    validateSelection(ids, network)
+    if (senderKey === recipientKey) throw new Error('Select another wallet.')
+    const wallet = await checkedWallet(senderKey, network)
+    if (!data) {
+      stage('encrypting')
+      await validateFile(file)
+      const result = await wallet.encrypt({
+        protocolID: [1, 'demo encrypted file'], keyID: shareId,
+        counterparty: recipientKey, plaintext: Array.from(new Uint8Array(await file.arrayBuffer())),
       })
-      const body = await res.json().catch(() => ({})) as Record<string, string>
-      console.log(`${label}: ${res.status}`, body.txStatus || body.txid || '')
-    } catch (err) {
-      console.warn(`${label}: failed`, err)
+      data = new Uint8Array(result.ciphertext)
     }
-  }
-
-  // Fire-and-forget: broadcast parents then child
-  void (async () => {
-    // Broadcast unconfirmed parents in topological order (deepest ancestor first)
-    if (parentHexes.length > 0) {
-      console.log(`Broadcasting ${parentHexes.length} ancestor tx(s)...`)
-      for (let i = 0; i < parentHexes.length; i++) {
-        await broadcastRawToArc(parentHexes[i], `Parent[${i}]`)
+    if (!signed) {
+      stage('uploading')
+      const locations = await upload(ids, data, retentionPeriod, senderKey, approve)
+      const details = { fileType, fileName: file.name, fileSizeBytes: file.size, mimeType: file.type, locations }
+      const { ciphertext } = await wallet.encrypt({
+        protocolID: [1, 'demo encrypted details'], keyID: shareId, counterparty: recipientKey,
+        plaintext: Array.from(new TextEncoder().encode(JSON.stringify(details))),
+      })
+      const envelope = {
+        network, shareId, senderKey, recipientKey, contentHash: await hashContent(data),
+        encryptedMetadata: encode(new Uint8Array(ciphertext)), expiresAt, local: ids.includes('local'),
       }
+      signed = { ...envelope, signature: await signShare(wallet, envelope) }
     }
-
-    // Then broadcast our tx to multiple services
-    await Promise.allSettled([
-      // GorillaPool ARC (BEEF binary via octet-stream)
-      fetch('https://arc.gorillapool.io/v1/tx', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: new Uint8Array(tx.toBEEF()),
-      }).then(async (res) => {
-        const body = await res.json().catch(() => ({})) as Record<string, string>
-        console.log(`GorillaPool BEEF: ${res.status}`, body.txStatus || body.txid || '')
-      }).catch((err) => console.warn('GorillaPool: failed', err)),
-      // TAAL ARC (BEEF) via backend proxy
-      fetch(`${API_URL}/api/broadcast`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rawTx: tx.toHexBEEF() }),
-      }).then(async (res) => {
-        const body = await res.json().catch(() => ({})) as Record<string, string>
-        console.log(`TAAL ARC: ${res.status}`, body.txStatus || body.txid || '')
-      }).catch((err) => console.warn('TAAL ARC: failed', err)),
-      // WoC (raw hex — should work now that parents are broadcast)
-      fetch('https://api.whatsonchain.com/v1/bsv/main/tx/raw', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ txhex: tx.toHex() }),
-      }).then(async (res) => {
-        if (res.ok) console.log('WoC: broadcast accepted')
-        else console.warn('WoC:', res.status, await res.text().catch(() => ''))
-      }).catch((err) => console.warn('WoC: failed', err)),
-    ])
-  })()
-
-  // 2b. Submit to overlay network (awaited — fast, local backend)
-  const overlayRes = await fetch(`${API_URL}/submit`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      transaction: tx.toHex(),
-      topics: [TOPIC],
-    }),
-  })
-  if (!overlayRes.ok) {
-    const body = await overlayRes.json().catch(() => ({}))
-    console.error('Overlay submit failed:', body)
-  }
-}
-
-export async function confirmTokenAccess(
-  uploadTxid: string,
-  uploadVout: number,
-  accessedBy: string,
-): Promise<{ status: string; txid: string }> {
-  // POC: mark as accessed via direct API (on-chain spend deferred)
-  const res = await fetch(`${API_URL}/api/tokens/access`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ txid: uploadTxid, vout: uploadVout, accessedBy }),
-  })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Failed to confirm access' }))
-    throw new Error(err.error || 'Failed to confirm access')
-  }
-  return res.json()
-}
-
-export async function recordView(
-  uploadTxid: string,
-  uploadVout: number,
-  accessedBy: string,
-): Promise<{ status: string; txid: string }> {
-  const res = await fetch(`${API_URL}/api/tokens/view`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ txid: uploadTxid, vout: uploadVout, accessedBy }),
-  })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Failed to record view' }))
-    throw new Error(err.error || 'Failed to record view')
-  }
-  return res.json()
-}
-
-export interface ViewEvent {
-  accessedBy: string
-  timestamp: number
-  event: string
-}
-
-export async function queryFileViews(
-  txid: string,
-): Promise<ViewEvent[]> {
-  const res = await fetch(`${API_URL}/lookup`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      service: 'ls_medical_token',
-      query: { txid, type: 'file-views' },
-    }),
-  })
-
-  if (!res.ok) return []
-
-  const data = await res.json()
-  if (data.type !== 'output-list' || !data.outputs) return []
-
-  return data.outputs.map((output: Record<string, unknown>) => ({
-    accessedBy: (output.accessedBy as string) || '',
-    timestamp: (output.timestamp as number) || 0,
-    event: (output.event as string) || 'view',
-  }))
-}
-
-export async function spendTokenAndMintReceipt(
-  uploadTxid: string,
-  uploadVout: number,
-  uploadFields: MedicalTokenFields,
-): Promise<CreateActionResult> {
-  // TODO: Full spend flow deferred for POC
-  // The PushDrop unlock + receipt mint requires:
-  // 1. pushDrop.unlock() → unlockingScriptTemplate
-  // 2. wallet.createAction() with the template as input
-  // 3. wallet.signAction() to finalize
-  // For now, just mark as accessed in the overlay
-  const wallet = getWallet()
-  const pushDrop = new PushDrop(wallet)
-
-  const receiptFields: MedicalTokenFields = {
-    ...uploadFields,
-    eventType: 'decrypted',
-  }
-  const receiptScript = await pushDrop.lock(
-    encodeFields(receiptFields),
-    PROTOCOL_ID,
-    uploadFields.contentHash,
-    uploadFields.senderKey,
-  )
-
-  // TODO: Wire unlockingScriptTemplate from pushDrop.unlock() once
-  // CreateActionInput supports it (requires signAction two-phase flow)
-  pushDrop.unlock(
-    PROTOCOL_ID,
-    uploadFields.contentHash,
-    uploadFields.senderKey,
-  )
-
-  const result = await wallet.createAction({
-    description: `Access medical image`,
-    inputs: [
-      {
-        outpoint: `${uploadTxid}.${uploadVout}`,
-        inputDescription: 'Spend upload token (access proof)',
-        unlockingScriptLength: 73,
-      },
-    ],
-    outputs: [
-      {
-        lockingScript: receiptScript.toHex(),
-        satoshis: 1,
-        outputDescription: 'Access receipt token',
-        basket: 'medical_receipts',
-        tags: ['p2p medical', 'receipt'],
-      },
-    ],
-  })
-
-  if (result.tx) {
-    const tx = Transaction.fromAtomicBEEF(result.tx)
-    await fetch(`${API_URL}/submit`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        transaction: tx.toHex(),
-        topics: [TOPIC],
-      }),
+    stage('saving')
+    await checkedWallet(senderKey, network)
+    const { senderKey: _actor, network: _network, ...payload } = signed
+    const { createdAt } = await api<{createdAt:number}>('/shares', {
+      ...payload, ciphertext: signed.local ? encode(data) : undefined,
     })
+    return { ...signed, createdAt, timestamp: createdAt, status: 'encrypted' }
   }
-
-  return result
-}
-
-export async function querySentTokens(
-  senderKey: string,
-): Promise<MedicalToken[]> {
-  const res = await fetch(`${API_URL}/lookup`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      service: 'ls_medical_token',
-      query: { senderKey },
-    }),
-  })
-
-  if (!res.ok) return []
-
-  const data = await res.json()
-  if (data.type !== 'output-list' || !data.outputs) return []
-
-  return data.outputs.map((output: Record<string, unknown>) => ({
-    eventType: (output.eventType as string) || 'upload',
-    contentHash: (output.contentHash as string) || '',
-    uhrpUrl: (output.uhrpUrl as string) || '',
-    senderKey: (output.senderKey as string) || senderKey,
-    recipientKey: (output.recipientKey as string) || '',
-    metadata: (output.metadata as MedicalToken['metadata']) || {
-      fileType: 'other',
-      mimeType: 'application/octet-stream',
-      fileSizeBytes: 0,
+  return {
+    send(stage, approve) {
+      return inFlight ??= perform(stage, approve).catch(error => {
+        inFlight = undefined
+        throw error
+      })
     },
-    keyID: (output.keyID as string) || '',
-    txid: (output.txid as string) || '',
-    vout: (output.outputIndex as number) ?? 0,
-    status: (output.status as string) || 'encrypted',
-    timestamp: (output.timestamp as number) || Date.now(),
-  }))
-}
-
-export async function updateTokenCdnUrl(
-  txid: string,
-  senderKey: string,
-  cdnUrl: string,
-): Promise<void> {
-  const res = await fetch(`${API_URL}/api/tokens/${encodeURIComponent(txid)}/cdn-url`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ senderKey, cdnUrl }),
-  })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Failed to update CDN URL' }))
-    throw new Error(err.error || 'Failed to update CDN URL')
   }
 }
 
-export async function queryPendingTokens(
-  recipientKey: string,
-): Promise<MedicalToken[]> {
-  const res = await fetch(`${API_URL}/lookup`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      service: 'ls_medical_token',
-      query: { recipientKey, status: 'encrypted' },
-    }),
+export async function openFile(token: MedicalToken): Promise<{blob: Blob, metadata: FileMetadata}> {
+  if (Date.now() >= token.expiresAt) throw new Error('The requested retention period has ended.')
+  await verifyShare(token)
+  const wallet = await checkedWallet(token.recipientKey, token.network ?? 'testnet')
+  const details = await wallet.decrypt({
+    protocolID: [1, 'demo encrypted details'], keyID: token.shareId, counterparty: token.senderKey,
+    ciphertext: Utils.toArray(token.encryptedMetadata, 'base64'),
   })
-
-  if (!res.ok) return []
-
-  const data = await res.json()
-  if (data.type !== 'output-list' || !data.outputs) return []
-
-  return data.outputs.map((output: Record<string, unknown>) => ({
-    eventType: (output.eventType as string) || 'upload',
-    contentHash: (output.contentHash as string) || '',
-    uhrpUrl: (output.uhrpUrl as string) || '',
-    senderKey: (output.senderKey as string) || '',
-    recipientKey: (output.recipientKey as string) || recipientKey,
-    metadata: (output.metadata as MedicalToken['metadata']) || {
-      fileType: 'other',
-      mimeType: 'application/octet-stream',
-      fileSizeBytes: 0,
-    },
-    keyID: (output.keyID as string) || '',
-    txid: (output.txid as string) || '',
-    vout: (output.outputIndex as number) ?? 0,
-    status: (output.status as string) || 'encrypted',
-    timestamp: (output.timestamp as number) || Date.now(),
-  }))
-}
-
-export interface AuditEvent {
-  event: 'upload' | 'access' | 'view'
-  txid: string
-  senderKey: string
-  recipientKey: string
-  accessedBy: string
-  uhrpUrl: string
-  contentHash: string
-  keyID: string
-  metadata: MedicalToken['metadata']
-  timestamp: number
-}
-
-export async function queryAuditTrail(
-  identityKey: string,
-): Promise<AuditEvent[]> {
-  const res = await fetch(`${API_URL}/lookup`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      service: 'ls_medical_token',
-      query: { identityKey, type: 'audit-events' },
-    }),
+  const metadata = JSON.parse(new TextDecoder().decode(new Uint8Array(details.plaintext)))
+  if (!metadata || !Array.isArray(metadata.locations) || metadata.locations.length > 16 ||
+      !metadata.locations.every((location: unknown) => typeof location === 'string') ||
+      typeof metadata.fileName !== 'string' || !['xray', 'scan', 'report', 'other'].includes(metadata.fileType) ||
+      typeof metadata.mimeType !== 'string') throw new Error('Invalid file details.')
+  const data = await downloadContent(token, metadata.locations)
+  const { plaintext } = await wallet.decrypt({
+    protocolID: [1, 'demo encrypted file'], keyID: token.shareId, counterparty: token.senderKey, ciphertext: Array.from(data),
   })
-
-  if (!res.ok) return []
-
-  const data = await res.json()
-  if (data.type !== 'output-list' || !data.outputs) return []
-
-  return data.outputs.map((output: Record<string, unknown>) => ({
-    event: (output.event as string) || 'upload',
-    txid: (output.txid as string) || '',
-    senderKey: (output.senderKey as string) || '',
-    recipientKey: (output.recipientKey as string) || '',
-    accessedBy: (output.accessedBy as string) || '',
-    uhrpUrl: (output.uhrpUrl as string) || '',
-    contentHash: (output.contentHash as string) || '',
-    keyID: (output.keyID as string) || '',
-    metadata: (output.metadata as MedicalToken['metadata']) || {
-      fileType: 'other',
-      mimeType: 'application/octet-stream',
-      fileSizeBytes: 0,
-    },
-    timestamp: (output.timestamp as number) || Date.now(),
-  }))
+  if (plaintext.length !== metadata.fileSizeBytes) throw new Error('Unexpected file size.')
+  const file = new File([new Uint8Array(plaintext)], metadata.fileName, { type: metadata.mimeType })
+  await validateFile(file)
+  await checkedWallet(token.recipientKey, token.network ?? 'testnet')
+  return { blob: file, metadata }
 }
 
-export async function resolveNames(
-  keys: string[],
-): Promise<Map<string, string>> {
-  const names = new Map<string, string>()
+export function queryShares(kind: 'inbox' | 'audit', cursor?: string, since?: number) {
+  const params = new URLSearchParams({ kind })
+  if (cursor) params.set('cursor', cursor)
+  if (since !== undefined) params.set('since', String(since))
+  return api<Page<MedicalToken>>('/shares?' + params)
+}
+
+export function queryFileViews(shareId: string, cursor?: string) {
+  return api<Page<ViewEvent>>('/shares/' + encodeURIComponent(shareId) + '/views' +
+    (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''))
+}
+
+export async function recordView(shareId: string, viewId: string) {
+  await request('/shares/' + encodeURIComponent(shareId) + '/views', { viewId })
+}
+
+export async function resolveNames(keys: string[]) {
   const unique = [...new Set(keys.filter(Boolean))]
-
-  await Promise.all(
-    unique.map(async (key) => {
-      try {
-        const res = await fetch(`${API_URL}/api/identity/profile?key=${encodeURIComponent(key)}`)
-        if (!res.ok) return
-        const data = await res.json()
-        if (data?.name) names.set(key, data.name)
-      } catch {
-        // Ignore resolution failures
-      }
-    }),
-  )
-
+  const names = new Map<string,string>()
+  for (let i = 0; i < unique.length; i += 100) {
+    const { profiles } = await api<{ profiles: UserProfile[] }>('/identity/resolve', { keys: unique.slice(i, i + 100) })
+    for (const profile of profiles) names.set(profile.identityKey, profile.name)
+  }
   return names
+}
+
+export async function getInboxCount() {
+  return (await api<{count:number}>('/shares/count')).count
+}
+
+// A refreshed Audit row is a new object for the same share. Cache the signing
+// request by wallet session and share ID, even while the wallet prompt is open.
+const pending = new WeakMap<WalletClient, Map<string, Promise<string>>>()
+
+async function signProof(wallet: WalletClient, token: MedicalToken) {
+  const commitment = await hashContent(new Uint8Array(shareMessage(token)))
+  const script = await new PushDrop(wallet).lock(
+    [Utils.toArray(commitment, 'utf8')], [1, 'demo file proof'], commitment, 'anyone', true,
+  )
+  const network = token.network ?? 'testnet'
+  if (wallet !== await checkedWallet(token.senderKey, network)) throw new Error('The wallet session has changed.')
+  const result = await wallet.createAction({
+    description: 'Publish demo commitment on ' + network,
+    outputs: [{ lockingScript: script.toHex(), satoshis: 1, outputDescription: 'Demo commitment', basket: 'demo proofs' }],
+    options: { returnTXIDOnly: false },
+  })
+  if (!result.tx) throw new Error('Wallet returned no transaction bytes. Check wallet activity before trying again.')
+  return Transaction.fromAtomicBEEF(result.tx).toHex()
+}
+
+export async function publishProof(token: MedicalToken): Promise<Proof> {
+  const network = token.network ?? 'testnet'
+  const wallet = await checkedWallet(token.senderKey, network)
+  await verifyShare(token)
+  const path = '/shares/' + encodeURIComponent(token.shareId) + '/proof'
+  const saved = await api<Proof>(path, {})
+  const requests = pending.get(wallet) ?? new Map<string, Promise<string>>()
+  if (saved.status !== 'missing') {
+    requests.delete(token.shareId)
+    return saved
+  }
+  if (token.proof) throw new Error('The saved proof is unavailable. Check the existing transaction before retrying.')
+  pending.set(wallet, requests)
+  if (!requests.has(token.shareId)) {
+    requests.set(token.shareId, signProof(wallet, token).catch(error => {
+      requests.delete(token.shareId)
+      throw error
+    }))
+  }
+  const raw = await requests.get(token.shareId)!
+  if (wallet !== await checkedWallet(token.senderKey, network)) throw new Error('The wallet session has changed.')
+  const proof = await api<Proof>(path, { raw })
+  requests.delete(token.shareId)
+  return proof
 }

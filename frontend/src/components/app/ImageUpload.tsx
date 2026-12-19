@@ -1,380 +1,224 @@
-import { useCallback, useRef, useState, useEffect, useMemo } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { Upload, FileImage, FileText, File as FileIcon, CheckCircle2, Scan, Clock, HardDrive, ChevronDown, Check, Settings } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import { useEffect, useRef, useState } from 'react'
+import { CloudUpload, FileText, FlaskConical, HardDrive, Loader2, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
-import { formatFileSize } from '@/lib/utils'
-import type { FileMetadata } from './PatientDashboard'
+import { cn, formatFileSize } from '@/lib/utils'
+import { ACCEPTED_TYPES, MAX_FILE_SIZE, validateFile } from '@/services/files'
+import { getProviders } from '@/services/storage'
+import { getActiveNetwork } from '@/services/wallet'
+import type { ShareInput } from '@/services/types'
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
-const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'application/pdf']
+export const retentionOptions = [
+  { label: '1 day', minutes: 1440 },
+  { label: '1 week', minutes: 10080 },
+  { label: '1 month', minutes: 43200 },
+  { label: '3 months', minutes: 129600 },
+  { label: '6 months', minutes: 262800 },
+  { label: '1 year', minutes: 525600 },
+  { label: '5 years', minutes: 2628000 },
+  { label: '10 years', minutes: 5256000 },
+]
 
-const UHRP_PROVIDERS = [
-  { key: 'https://nanostore.babbage.systems', label: 'Nanostore' },
-  { key: 'https://go-uhrp-us-1.bsvblockchain.tech', label: 'BSV Blockchain Tech' },
-] as const
+export const fileTypes = { other: 'Other', report: 'Report', scan: 'Scan', xray: 'X-ray' }
+export type FileSelection = Omit<ShareInput, 'recipientKey' | 'file'> & { file: File | null }
 
-export const RETENTION_OPTIONS = [
-  { label: '1 Day', minutes: 1440 },
-  { label: '1 Week', minutes: 10080 },
-  { label: '1 Month', minutes: 43200 },
-  { label: '3 Months', minutes: 129600 },
-  { label: '6 Months', minutes: 262800 },
-  { label: '1 Year', minutes: 525600 },
-  { label: '5 Years', minutes: 2628000 },
-  { label: '10 Years', minutes: 5256000 },
-] as const
-
-const FILE_TYPE_LABELS: Record<FileMetadata['fileType'], string> = {
-  xray: 'X-Ray',
-  scan: 'Scan',
-  report: 'Report',
-  other: 'Other',
+async function generateSample(): Promise<File> {
+  const canvas = document.createElement('canvas')
+  canvas.width = 1440
+  canvas.height = 860
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Sample generation is unavailable. Choose a synthetic file instead.')
+  ctx.scale(2, 2)
+  ctx.fillStyle = '#f0f6ff'
+  ctx.fillRect(0, 0, 720, 430)
+  ctx.fillStyle = '#ffffff'
+  ctx.beginPath()
+  ctx.roundRect(22, 22, 676, 386, 20)
+  ctx.fill()
+  ctx.fillStyle = '#215cde'
+  ctx.fillRect(54, 64, 30, 10)
+  ctx.fillRect(64, 54, 10, 30)
+  ctx.fillStyle = '#102949'
+  ctx.font = 'bold 20px system-ui'
+  ctx.fillText('P2P Medical', 97, 76)
+  ctx.font = 'bold 36px system-ui'
+  ctx.fillText('Synthetic sample', 54, 149)
+  ctx.font = '18px system-ui'
+  ctx.fillStyle = '#465c75'
+  ctx.fillText('This demo file contains no patient data.', 54, 182)
+  ctx.fillStyle = '#eff6ff'
+  ctx.fillRect(54, 216, 612, 160)
+  ctx.fillStyle = '#d3e5fc'
+  for (let x = 54; x <= 666; x += 12) ctx.fillRect(x, 216, 1, 160)
+  for (let y = 224; y <= 368; y += 12) ctx.fillRect(54, y, 612, 1)
+  const ink = ctx.createLinearGradient(54, 0, 666, 0)
+  ink.addColorStop(0, '#215cde')
+  ink.addColorStop(1, '#04847d')
+  ctx.strokeStyle = ink
+  ctx.lineWidth = 3
+  ctx.lineJoin = 'round'
+  ctx.beginPath()
+  ctx.moveTo(54, 296)
+  for (let x = 54; x < 666; x += 153) {
+    for (const [dx, dy] of [[22, 0], [32, -10], [43, 0], [54, 0], [61, 10], [70, -55], [79, 34], [87, 0], [98, 0], [112, -18], [126, 0], [153, 0]]) {
+      ctx.lineTo(x + dx, 296 + dy)
+    }
+  }
+  ctx.stroke()
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+  if (!blob) throw new Error('Could not generate a sample. Choose a synthetic file instead.')
+  return new File([blob], 'synthetic-sample.png', { type: 'image/png' })
 }
 
-interface ImageUploadProps {
-  onFileSelect: (file: File, metadata: FileMetadata) => void
-  file: File | null
-  metadata: FileMetadata
+interface FileProps {
+  value: FileSelection
+  onChange: (value: FileSelection) => void
 }
 
-function getFileIcon(file: File) {
-  if (file.type.startsWith('image/')) return FileImage
-  if (file.type === 'application/pdf' || file.type === 'text/plain') return FileText
-  return FileIcon
-}
+export default function ImageUpload({ value, onChange }: FileProps) {
+  const { file, fileType, retentionPeriod } = value
+  const mainnet = getActiveNetwork() === 'mainnet'
+  const [dragging, setDragging] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [error, setError] = useState('')
+  const [preview, setPreview] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const browse = useRef<HTMLButtonElement>(null)
+  const request = useRef(0)
 
-export default function ImageUpload({ onFileSelect, file, metadata }: ImageUploadProps) {
-  const fileRef = useRef<HTMLInputElement>(null)
-  const providerRef = useRef<HTMLDivElement>(null)
-  const [dragOver, setDragOver] = useState(false)
-  const [fileType, setFileType] = useState<FileMetadata['fileType']>('xray')
-  const [bodyPart] = useState('')
-  const [retentionPeriod, setRetentionPeriod] = useState(10080) // 1 Week default
-  const [selectedProviders, setSelectedProviders] = useState<string[]>([UHRP_PROVIDERS[0].key])
-  const [providerOpen, setProviderOpen] = useState(false)
-  const [showSettings, setShowSettings] = useState(true)
-
-  // Sync selectedProviders from parent (e.g. after fallback updates metadata)
+  useEffect(() => () => { request.current++ }, [])
   useEffect(() => {
-    if (metadata.selectedProviders && metadata.selectedProviders.length > 0) {
-      setSelectedProviders((prev) => {
-        const next = metadata.selectedProviders!
-        if (prev.length === next.length && prev.every((p, i) => p === next[i])) return prev
-        return next
-      })
-    }
-  }, [metadata.selectedProviders])
-
-  // Image thumbnail preview
-  const thumbnailUrl = useMemo(() => {
-    if (file && file.type.startsWith('image/')) {
-      return URL.createObjectURL(file)
-    }
-    return null
+    const url = file?.type.startsWith('image/') ? URL.createObjectURL(file) : ''
+    setPreview(url)
+    return () => { if (url) URL.revokeObjectURL(url) }
   }, [file])
 
-  useEffect(() => {
-    return () => {
-      if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl)
+  async function selectFile(source: FileList | 'sample') {
+    if (source.length === 0) return
+    const id = ++request.current
+    setError('')
+    setChecking(true)
+    onChange({ ...value, file: null })
+    try {
+      if (source !== 'sample' && source.length !== 1) throw new Error('Choose one file per share.')
+      const next = source === 'sample' ? await generateSample() : source[0]
+      await validateFile(next)
+      if (request.current === id) onChange({ ...value, file: next })
+    } catch (err) {
+      if (request.current === id) setError(err instanceof Error ? err.message : 'Could not read the selected file.')
+    } finally {
+      if (request.current === id) setChecking(false)
     }
-  }, [thumbnailUrl])
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    if (!providerOpen) return
-    const handler = (e: MouseEvent) => {
-      if (providerRef.current && !providerRef.current.contains(e.target as Node)) {
-        setProviderOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [providerOpen])
-
-  // Re-sync metadata to parent when dropdown values change after file is already selected
-  useEffect(() => {
-    if (!file) return
-    const meta: FileMetadata = {
-      fileType,
-      bodyPart,
-      fileName: file.name,
-      mimeType: file.type || 'application/octet-stream',
-      fileSizeBytes: file.size,
-      retentionPeriod,
-      selectedProviders,
-    }
-    onFileSelect(file, meta)
-  }, [fileType, bodyPart, retentionPeriod, selectedProviders]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const processFile = useCallback(
-    (f: File) => {
-      if (f.size > MAX_FILE_SIZE) {
-        alert('File too large. Maximum size is 10MB.')
-        return
-      }
-      const meta: FileMetadata = {
-        fileType,
-        bodyPart,
-        fileName: f.name,
-        mimeType: f.type || 'application/octet-stream',
-        fileSizeBytes: f.size,
-        retentionPeriod,
-        selectedProviders,
-      }
-      onFileSelect(f, meta)
-    },
-    [fileType, bodyPart, retentionPeriod, selectedProviders, onFileSelect],
-  )
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault()
-      setDragOver(false)
-      const f = e.dataTransfer.files[0]
-      if (f) processFile(f)
-    },
-    [processFile],
-  )
-
-  const handleFileInput = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const f = e.target.files?.[0]
-      if (f) processFile(f)
-    },
-    [processFile],
-  )
-
-  const dropZoneShadow = dragOver
-    ? '0 0 30px rgba(139, 92, 246, 0.3), 0 0 60px rgba(139, 92, 246, 0.1)'
-    : file
-      ? '0 0 15px rgba(139, 92, 246, 0.1)'
-      : 'none'
-
-  const SelectedIcon = file ? getFileIcon(file) : null
-
-  const retentionLabel = RETENTION_OPTIONS.find((o) => o.minutes === retentionPeriod)?.label || '1 Week'
-  const providerSummary = selectedProviders.length === UHRP_PROVIDERS.length ? 'All Providers' : `${selectedProviders.length} Provider`
-  const settingsSummary = `${FILE_TYPE_LABELS[fileType]} · ${retentionLabel} · ${providerSummary}`
+  }
 
   return (
-    <Card className="backdrop-blur-none dark:bg-slate-900 bg-white overflow-visible">
-      <CardContent className="p-6 space-y-0 overflow-visible">
-        {/* Step header */}
-        <div className="flex items-center gap-3 mb-5">
-          <div className="w-6 h-6 rounded-full bg-violet-500 text-white text-xs font-bold flex items-center justify-center shrink-0">
-            2
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <h3 className="font-semibold">Attach Medical File</h3>
-              {file && <CheckCircle2 className="w-5 h-5 text-emerald-500" />}
+    <section className="panel space-y-5" aria-labelledby="upload-heading">
+      <h2 id="upload-heading" className="flex items-center gap-3 text-lg font-semibold tracking-tight">
+        <span className="step-number">2</span> Attach a synthetic file
+      </h2>
+      <div onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
+        onDragLeave={(event) => {
+          if (!(event.relatedTarget instanceof window.Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false)
+        }}
+        onDrop={(event) => {
+          event.preventDefault()
+          setDragging(false)
+          void selectFile(event.dataTransfer.files)
+        }}
+        className={cn(
+          'rounded-xl border border-dashed p-4 transition-colors sm:px-6',
+          dragging ? 'border-primary bg-secondary ring-2 ring-primary' : file ? 'border-solid bg-muted/50' : 'border-primary/40 bg-secondary/40 py-6',
+        )}>
+        <input type="file" hidden ref={input} accept={ACCEPTED_TYPES.join(',')} aria-label="Sample file"
+          onChange={(event) => {
+            if (event.currentTarget.files) void selectFile(event.currentTarget.files)
+            event.currentTarget.value = ''
+          }} />
+        <div role="status" aria-atomic="true">
+          {dragging || checking || !file ? (
+            <div className="space-y-1 text-center">
+              <span className="mb-2 inline-flex h-11 w-11 items-center justify-center rounded-xl border bg-card text-primary shadow-sm">
+                {checking ? <Loader2 aria-hidden="true" className="h-6 w-6 motion-safe:animate-spin" />
+                  : <CloudUpload aria-hidden="true" className="h-6 w-6" />}
+              </span>
+              <p className="font-semibold">{dragging ? 'Drop the file here' : checking ? 'Checking file…' : 'Drag and drop a file here'}</p>
+              <p id="file-guidance" className="hint">One JPEG, PNG or PDF up to {MAX_FILE_SIZE / 1024 ** 2} MiB</p>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-3">
+              {preview ? <img className="h-14 w-16 shrink-0 rounded-lg border bg-card object-contain" alt="" src={preview} />
+                : <span className="icon-tile"><FileText aria-hidden="true" className="h-5 w-5" /></span>}
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold"><bdi>{file.name}</bdi></p>
+                <p className="hint mt-0.5">{formatFileSize(file.size)} · {file.type.split('/')[1].toUpperCase()}</p>
+              </div>
+              <Button type="button" size="icon" variant="ghost" aria-label="Remove file" onClick={() => {
+                onChange({ ...value, file: null })
+                browse.current?.focus()
+              }}>
+                <X aria-hidden="true" className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
         </div>
-
-        {/* Gradient border wrapper */}
-        <motion.div
-          className={`rounded-xl p-px bg-gradient-to-br transition-all duration-300 ${
-            dragOver
-              ? 'from-violet-500/50 via-violet-500/20 to-violet-500/30'
-              : file
-                ? 'from-violet-500/30 via-transparent to-violet-500/15'
-                : 'from-violet-500/20 via-transparent to-violet-500/10'
-          }`}
-          animate={{
-            boxShadow: dropZoneShadow,
-            scale: dragOver ? 1.01 : 1,
-          }}
-          transition={{ duration: 0.3 }}
-        >
-          <div
-            className={`rounded-[11px] p-6 sm:p-10 text-center cursor-pointer transition-colors duration-200 ${
-              file
-                ? 'bg-violet-50 dark:bg-violet-950/20'
-                : 'bg-white dark:bg-slate-900'
-            }`}
-            onDragOver={(e) => {
-              e.preventDefault()
-              setDragOver(true)
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={handleDrop}
-            onClick={() => fileRef.current?.click()}
-          >
-            <input
-              ref={fileRef}
-              type="file"
-              accept={ACCEPTED_TYPES.join(',')}
-              onChange={handleFileInput}
-              className="hidden"
-            />
-            {file && SelectedIcon ? (
-              <>
-                <div className="flex items-center justify-center gap-4">
-                  {thumbnailUrl ? (
-                    <img
-                      src={thumbnailUrl}
-                      alt="Preview"
-                      className="w-16 h-16 rounded-lg object-cover border border-violet-500/20"
-                    />
-                  ) : (
-                    <div className="relative inline-flex">
-                      <SelectedIcon className="w-10 h-10 text-violet-500 dark:text-violet-400" />
-                      <CheckCircle2 className="w-4 h-4 text-violet-500 absolute -top-1 -right-1.5" />
-                    </div>
-                  )}
-                  <div className="text-left">
-                    <p className="text-violet-700 dark:text-violet-300 font-semibold">{file.name}</p>
-                    <p className="text-sm dark:text-slate-400 text-slate-500 mt-0.5">
-                      {formatFileSize(file.size)} &middot; {file.type}
-                    </p>
-                    <p className="text-xs dark:text-slate-500 text-slate-400 mt-1">Click to replace</p>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <>
-                <motion.div
-                  animate={{ y: [0, -4, 0] }}
-                  transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-                >
-                  <Upload className="w-10 h-10 dark:text-slate-500 text-slate-400 mx-auto mb-3" />
-                </motion.div>
-                <p className="font-medium">Drop your file here, or click to browse</p>
-                <p className="text-sm dark:text-slate-500 text-slate-400 mt-1">
-                  JPEG, PNG, PDF &middot; Max 10MB
-                </p>
-              </>
-            )}
-          </div>
-        </motion.div>
-
-        {/* Collapsible settings */}
-        <div className="border-t dark:border-slate-800/60 border-slate-200/60 pt-4 mt-5">
-          <button
-            type="button"
-            onClick={() => setShowSettings((v) => !v)}
-            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors w-full"
-          >
-            <Settings className="w-4 h-4" />
-            <span className="font-medium">File settings</span>
-            {!showSettings && (
-              <span className="text-xs text-slate-400 ml-1 truncate">{settingsSummary}</span>
-            )}
-            <ChevronDown className={`w-4 h-4 ml-auto transition-transform ${showSettings ? 'rotate-180' : ''}`} />
-          </button>
-
-          <AnimatePresence initial={false}>
-            {showSettings && (
-              <motion.div
-                initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
-                animate={{ height: 'auto', opacity: 1, overflow: 'visible' }}
-                exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
-                transition={{ duration: 0.2, overflow: { delay: 0.2 } }}
-              >
-                <div className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_1.5fr] gap-3 sm:gap-4 pt-4">
-                  <div>
-                    <label className="text-[11px] font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
-                      <Scan className="w-3.5 h-3.5 text-violet-500" />
-                      File Type
-                    </label>
-                    <Select
-                      value={fileType}
-                      onChange={(e) => setFileType(e.target.value as FileMetadata['fileType'])}
-                      className="h-9 text-xs border-violet-500/15 hover:border-violet-500/30 focus-visible:ring-violet-500/30 focus-visible:border-violet-500/30"
-                    >
-                      <option value="xray">X-Ray</option>
-                      <option value="scan">Scan</option>
-                      <option value="report">Report</option>
-                      <option value="other">Other</option>
-                    </Select>
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-violet-500" />
-                      Retention
-                    </label>
-                    <Select
-                      value={String(retentionPeriod)}
-                      onChange={(e) => setRetentionPeriod(Number(e.target.value))}
-                      className="h-9 text-xs border-violet-500/15 hover:border-violet-500/30 focus-visible:ring-violet-500/30 focus-visible:border-violet-500/30"
-                    >
-                      {RETENTION_OPTIONS.map((opt) => (
-                        <option key={opt.minutes} value={opt.minutes}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                  <div className="relative col-span-2 sm:col-span-1" ref={providerRef}>
-                    <label className="text-[11px] font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
-                      <HardDrive className="w-3.5 h-3.5 text-violet-500" />
-                      Storage Provider
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setProviderOpen((v) => !v)}
-                      className="flex h-9 w-full items-center justify-between rounded-md border border-violet-500/15 hover:border-violet-500/30 dark:bg-slate-800/50 bg-white px-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/30 focus-visible:border-violet-500/30"
-                    >
-                      <span className="flex items-center gap-1.5 truncate">
-                        {selectedProviders.length === UHRP_PROVIDERS.length ? (
-                          <span className="text-slate-900 dark:text-slate-100">All Providers</span>
-                        ) : (
-                          UHRP_PROVIDERS.filter((p) => selectedProviders.includes(p.key)).map((p) => (
-                            <span
-                              key={p.key}
-                              className="inline-flex items-center rounded-full border border-violet-500/20 bg-violet-500/10 text-violet-600 dark:text-violet-400 px-2 py-0.5 text-xs font-medium"
-                            >
-                              {p.label}
-                            </span>
-                          ))
-                        )}
-                      </span>
-                      <ChevronDown className={`w-4 h-4 shrink-0 text-slate-400 transition-transform ${providerOpen ? 'rotate-180' : ''}`} />
-                    </button>
-                    {providerOpen && (
-                      <div className="absolute z-50 mt-1 w-full rounded-md border dark:border-slate-700 border-slate-300 dark:bg-slate-800 bg-white shadow-lg py-1">
-                        {UHRP_PROVIDERS.map((p) => {
-                          const checked = selectedProviders.includes(p.key)
-                          const isOnly = checked && selectedProviders.length === 1
-                          return (
-                            <button
-                              key={p.key}
-                              type="button"
-                              disabled={isOnly}
-                              onClick={() =>
-                                setSelectedProviders((prev) =>
-                                  checked ? prev.filter((k) => k !== p.key) : [...prev, p.key],
-                                )
-                              }
-                              className="flex w-full items-center gap-2.5 px-3 py-2 text-sm transition-colors hover:bg-slate-100 dark:hover:bg-slate-700/50 disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <span
-                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                                  checked
-                                    ? 'border-violet-500 bg-violet-500 text-white'
-                                    : 'dark:border-slate-600 border-slate-300'
-                                }`}
-                              >
-                                {checked && <Check className="w-3 h-3" />}
-                              </span>
-                              <span className="flex flex-col items-start min-w-0">
-                                <span className="text-slate-900 dark:text-slate-100">{p.label}</span>
-                                <span className="text-[10px] text-slate-400 truncate w-full">{p.key}</span>
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          <Button type="button" ref={browse} variant="outline" disabled={checking} onClick={() => input.current?.click()}
+            aria-describedby={file ? undefined : 'file-guidance'} className="w-full bg-card sm:w-auto">
+            {file ? 'Replace file' : 'Choose file'}
+          </Button>
+          <Button type="button" variant="secondary" className="w-full gap-2 sm:w-auto" disabled={checking} onClick={() => void selectFile('sample')}>
+            <FlaskConical aria-hidden="true" className="h-4 w-4" /> Use sample PNG
+          </Button>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+      {error && <p role="alert" className="error-note">{error}</p>}
+      <fieldset disabled={checking} className="min-w-0 space-y-4">
+        <legend className="sr-only">File settings</legend>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="min-w-0 text-sm font-medium">File category
+            <Select className="mt-1.5" value={fileType} onChange={(event) => onChange({ ...value, fileType: event.target.value as FileSelection['fileType'] })}>
+              {Object.entries(fileTypes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </Select>
+          </label>
+          <label className="min-w-0 text-sm font-medium">Requested retention
+            <Select className="mt-1.5" aria-describedby="retention-note" value={retentionPeriod}
+              onChange={(event) => onChange({ ...value, retentionPeriod: Number(event.target.value) })}>
+              {retentionOptions.map(({ label, minutes }) => <option key={minutes} value={minutes}>{label}</option>)}
+            </Select>
+          </label>
+        </div>
+        <fieldset className="min-w-0">
+          <legend className="mb-2 text-sm font-medium">Encrypted storage</legend>
+          <div className="grid gap-2">
+            {getProviders().map(({ id, label }) => (
+              <label className="check-label min-w-0 has-[:checked]:border-primary/40 has-[:checked]:bg-secondary/40" key={id}>
+                <input type="checkbox" checked={value.providers.includes(id)}
+                  onChange={(event) => onChange({
+                    ...value,
+                    providers: event.target.checked ? [...value.providers, id] : value.providers.filter((p) => p !== id),
+                  })} />
+                <span className="flex min-w-0 flex-1 items-start gap-2">
+                  <HardDrive aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span>
+                    {label}{id !== 'local' && ' (external)'}
+                    {id !== 'local' && mainnet && <strong className="block text-amber-900 dark:text-amber-200">May charge real BSV</strong>}
+                  </span>
+                </span>
+                {id === 'local' && (
+                  <span className="shrink-0 text-xs font-semibold leading-6 text-emerald-800 dark:text-emerald-300">No fee</span>
+                )}
+              </label>
+            ))}
+          </div>
+          {!value.providers.length && <p role="alert" className="error-note mt-2">Select at least one storage provider.</p>}
+          <p id="retention-note" className="hint mt-2">Expiry limits access in the demo. Downloaded copies can remain.</p>
+          {value.providers.some((id) => id !== 'local') && (
+            <p role="status" className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+              Each external provider receives an encrypted copy and may charge {mainnet ? 'real BSV on Mainnet' : 'testnet funds'}. Check each wallet request. Storage time is a request only.
+            </p>
+          )}
+        </fieldset>
+      </fieldset>
+    </section>
   )
 }

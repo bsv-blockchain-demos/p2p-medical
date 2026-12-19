@@ -1,146 +1,92 @@
 import { Router } from 'express'
-import { rateLimit } from 'express-rate-limit'
-import type { Db } from 'mongodb'
+import { MongoServerError } from 'mongodb'
+import { isIdentity } from '../auth.js'
+import { onlyFields, type NetworkData } from './model.js'
 
-/** Ensure a value is a plain string — blocks NoSQL injection via objects/arrays */
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : ''
+function validName(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= 2 && value.length <= 80 &&
+    value === value.trim() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
 }
 
-/** Escape special regex metacharacters so user input is matched literally */
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-const limiter = rateLimit({
-  windowMs: 60_000,
-  max: 60,
-  standardHeaders: true,
-  legacyHeaders: false,
-})
-
-export function createIdentityRouter(db: Db) {
+export function createIdentityRouter({ profiles, shares }: NetworkData) {
   const router = Router()
-  router.use(limiter)
-  const collection = db.collection('identities')
+  const projection = { _id: 0, identityKey: 1, name: 1, role: 1 }
 
-  // Register identity directly (fallback when overlay submit isn't available)
   router.post('/register', async (req, res) => {
-    const identityKey = str(req.body.identityKey)
-    const name = str(req.body.name)
-    const role = str(req.body.role)
-    if (!identityKey || !name || !role) {
-      res.status(400).json({ error: 'Missing identityKey, name, or role' })
+    const identityKey = res.locals.identityKey as string
+    const body: unknown = req.body
+    if (!onlyFields(body, ['name', 'role']) || !validName(body.name) ||
+        (body.role !== 'patient' && body.role !== 'doctor')) {
+      res.status(400).json({ error: 'Choose a role and enter a display name of 2 to 80 characters.' })
       return
     }
-    if (role !== 'patient' && role !== 'doctor') {
-      res.status(400).json({ error: 'Role must be patient or doctor' })
-      return
-    }
+    const { name, role } = body
     try {
-      const existing = await collection.findOne({ identityKey })
-
-      if (existing && existing.role !== role) {
-        res.status(409).json({ error: `Identity already registered as ${existing.role}` })
-        return
-      }
-
-      if (existing) {
-        await collection.updateOne(
-          { identityKey },
-          { $set: { name, updatedAt: new Date() } },
-        )
-      } else {
-        await collection.insertOne({
-          identityKey,
-          name,
-          role,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        })
-      }
-
+      // Matching the role in the upsert keeps concurrent registrations on one role.
+      await profiles.updateOne(
+        { identityKey: { $eq: identityKey }, role: { $eq: role } },
+        { $set: { name } },
+        { upsert: true },
+      )
       res.json({ status: 'ok', identityKey, name, role })
-    } catch (err) {
-      console.error('Register error:', err)
-      res.status(500).json({ error: 'Registration failed' })
+    } catch (error) {
+      if (!(error instanceof MongoServerError) || error.code !== 11000) throw error
+      res.status(409).json({ error: 'This wallet already has a different role. Reset its profile first.' })
     }
   })
 
-  // Fetch single profile by identity key
   router.get('/profile', async (req, res) => {
-    const key = str(req.query.key)
-    if (!key) {
-      res.json(null)
+    if (!onlyFields(req.query, [])) {
+      res.status(400).json({ error: 'The profile belongs to the connected wallet.' })
       return
     }
-
-    try {
-      const doc = await collection.findOne({ identityKey: key })
-      if (!doc) {
-        res.json(null)
-        return
-      }
-      res.json({ name: doc.name, role: doc.role, identityKey: doc.identityKey })
-    } catch {
-      res.status(500).json({ error: 'Failed to fetch profile' })
-    }
+    res.json(await profiles.findOne({ identityKey: res.locals.identityKey }, { projection }))
   })
 
-  // Delete profile (allows re-registration with a different role)
   router.delete('/profile', async (req, res) => {
-    const identityKey = str(req.body.identityKey)
-    if (!identityKey) {
-      res.status(400).json({ error: 'Missing identityKey' })
+    if (!onlyFields(req.query, []) || (req.body !== undefined && !onlyFields(req.body, []))) {
+      res.status(400).json({ error: 'Only your own profile can be reset.' })
       return
     }
-    try {
-      const result = await collection.deleteOne({ identityKey })
-      if (result.deletedCount === 0) {
-        res.status(404).json({ error: 'Profile not found' })
-        return
-      }
-      res.json({ status: 'ok' })
-    } catch (err) {
-      console.error('Delete profile error:', err)
-      res.status(500).json({ error: 'Failed to delete profile' })
-    }
+    await profiles.deleteOne({ identityKey: res.locals.identityKey })
+    res.json({ status: 'ok' })
   })
 
-  // Search identities by name, optional role filter
   router.get('/search', async (req, res) => {
-    const query = str(req.query.q)
-    const role = str(req.query.role)
-
-    if (!query || query.length < 2) {
-      res.json([])
+    const query = req.query.q
+    if (!onlyFields(req.query, ['q', 'role']) || !validName(query) ||
+        (req.query.role !== undefined && req.query.role !== 'doctor')) {
+      res.status(400).json({ error: 'Search for a doctor by name or public key.' })
       return
     }
+    const key = query.toLowerCase()
+    const self = res.locals.identityKey as string
+    const filter = isIdentity(key)
+      ? { identityKey: { $eq: key, $ne: self } }
+      : { identityKey: { $ne: self }, name: new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') }
+    const matches = await profiles.find({ role: 'doctor', ...filter }, { projection, maxTimeMS: 2000 })
+      .sort({ name: 1, identityKey: 1 }).limit(25).toArray()
+    res.json(matches.map(({ identityKey, name, role }) => ({ publicKey: identityKey, name, role })))
+  })
 
-    try {
-      const filter: Record<string, unknown> = {
-        name: { $regex: escapeRegex(query), $options: 'i' },
-      }
-      if (role) {
-        filter.role = role
-      }
-
-      const docs = await collection
-        .find(filter)
-        .sort({ name: 1 })
-        .limit(25)
-        .toArray()
-
-      const results = docs.map((doc) => ({
-        name: doc.name,
-        publicKey: doc.identityKey,
-        role: doc.role,
-      }))
-
-      res.json(results)
-    } catch {
-      res.status(500).json({ error: 'Search failed' })
+  router.post('/resolve', async (req, res) => {
+    const body: unknown = req.body
+    if (!onlyFields(body, ['keys']) || !Array.isArray(body.keys) ||
+        body.keys.length > 100 || !body.keys.every(isIdentity)) {
+      res.status(400).json({ error: 'Supply up to 100 public keys.' })
+      return
     }
+    const keys: string[] = [...new Set(body.keys)]
+    const self = res.locals.identityKey as string
+    const [senders, recipients] = await Promise.all([
+      shares.distinct('senderKey', { recipientKey: self, senderKey: { $in: keys } }),
+      shares.distinct('recipientKey', { senderKey: self, recipientKey: { $in: keys } }),
+    ])
+    const contacts = await profiles.find({
+      identityKey: { $in: keys },
+      $or: [{ role: 'doctor' }, { identityKey: { $in: [self, ...senders, ...recipients] } }],
+    }, { projection }).toArray()
+    res.json({ profiles: contacts })
   })
 
   return router
