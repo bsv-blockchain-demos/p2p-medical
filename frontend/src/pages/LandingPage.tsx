@@ -1,623 +1,330 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
-import { useWallet } from '@/context/WalletContext'
-import { Button } from '@/components/ui/button'
-import ThemeToggle from '@/components/ThemeToggle'
 import {
-  Lock,
-  Shield,
-  FileLock,
-  User,
-  HardDrive,
-  Users,
-  ArrowRight,
-  Upload,
-  Send,
-  FileKey,
-  AlertTriangle,
-  Database,
-  Eye,
-  UserX,
-  Wallet,
-  Layers,
-  Hash,
-  Code,
-  Network,
-  MessageSquare,
-  X,
+  ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck,
+  FileLock2, FileText, Github, KeyRound, LoaderCircle, LockKeyhole, Menu, Monitor, X,
+  Play, ShieldCheck, Smartphone, Users, Wallet,
 } from 'lucide-react'
+import Brand from '@/components/Brand'
+import ThemeToggle from '@/components/ThemeToggle'
+import { actionError } from '@/components/app/actionError'
+import { Button } from '@/components/ui/button'
+import { Modal } from '@/components/ui/Modal'
+import { useWallet } from '@/context/WalletContext'
+import { networks } from '@/services/types'
+import type { SignInStage } from '@/services/wallet'
 
-const customEase = [0.22, 1, 0.36, 1] as const
-
-const fadeUp = {
-  initial: { opacity: 0, y: 30, filter: 'blur(4px)' },
-  animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
-  transition: { duration: 0.6, ease: customEase },
-}
-
-const fadeIn = {
-  initial: { opacity: 0, filter: 'blur(4px)' },
-  animate: { opacity: 1, filter: 'blur(0px)' },
-  transition: { duration: 0.8, ease: customEase },
-}
-
-const stagger = {
-  animate: { transition: { staggerChildren: 0.15 } },
-}
-
-const cardReveal = {
-  initial: { opacity: 0, y: 20, scale: 0.97 },
-  animate: {
-    opacity: 1,
-    y: 0,
-    scale: 1,
-    transition: {
-      type: 'spring' as const,
-      stiffness: 200,
-      damping: 20,
-    },
-  },
-}
-
-const problems = [
-  { icon: Database, label: 'Stored on corporate servers', detail: 'One breach exposes millions of patient records' },
-  { icon: AlertTriangle, label: 'Breaches are routine', detail: '725+ healthcare data breaches in 2023 alone' },
-  { icon: UserX, label: 'Accessed without your consent', detail: 'Staff, vendors, and insurers view records freely' },
-  { icon: Eye, label: 'No visibility for patients', detail: 'You have no way to know who viewed your files' },
-]
-
+const source = 'https://github.com/bsv-blockchain-demos/p2p-medical'
+const links = [['#how-it-works', 'How it works'], ['#privacy', 'Privacy'], ['#faq', 'FAQ']]
 const steps = [
   {
-    icon: Upload,
-    step: '01',
-    title: 'Pick a file, pick your doctor',
-    desc: 'Select a medical file and choose the doctor you want to share it with. The file is encrypted right in your browser — it never leaves your device unprotected.',
+    icon: Users, title: 'Set up two wallets',
+    text: 'Create a fictional doctor profile first. Use a second wallet on the same network to register as the patient.',
+    guide: 'The patient searches the directory for the doctor. Both people check the full public key together because anyone can choose the doctor role.',
   },
   {
-    icon: Send,
-    step: '02',
-    title: 'Permanent proof it was shared',
-    desc: 'The ciphertext is stored by its content hash — a unique address that only the recipient can use. A blockchain transaction records who shared what, with whom, and when.',
+    icon: FileLock2, title: 'Encrypt and share',
+    text: 'Check the doctor’s key and choose a sample. Your wallet encrypts the file and its details before sending.',
+    guide: 'Choose the built-in sample PNG, review the destination and confirm the recipient. The doctor can now find the encrypted file in their inbox.',
   },
   {
-    icon: FileKey,
-    step: '03',
-    title: 'Doctor verifies and views',
-    desc: "Only your doctor's wallet holds the key that pairs with the file's content address. It verifies integrity, decrypts, and records an on-chain attestation — proof the file was received intact.",
+    icon: ShieldCheck, title: 'Open and review',
+    text: 'Open the file with the doctor’s wallet. Both people can check the audit trail for reported views.',
+    guide: 'The doctor checks the sender and asks their wallet to decrypt the sample. The app reports the view to the demo server. Views outside the app won’t appear here.',
   },
 ]
 
-const features = [
-  {
-    icon: Lock,
-    title: 'Encrypted before it leaves your device',
-    desc: 'Your files are encrypted with AES-256 inside your browser. No server, no cloud, no middleman ever touches the plaintext.',
-    iconColor: 'text-violet-400',
-  },
-  {
-    icon: Shield,
-    title: 'Every access is permanently recorded',
-    desc: "Every share and every view creates a blockchain record. Once written, it can't be edited, deleted, or denied — by anyone.",
-    iconColor: 'text-violet-400',
-  },
-  {
-    icon: User,
-    title: 'Two keys, zero backdoors',
-    desc: "Decrypting a file requires the recipient's wallet key and the file's content address. Without both, the data stays sealed — no admin panel, no corporate override, no exceptions.",
-    iconColor: 'text-violet-400',
-  },
-  {
-    icon: HardDrive,
-    title: 'Tamper-proof from send to receive',
-    desc: "Files are stored by their cryptographic hash. If a single bit changes, the mismatch is caught — guaranteeing your doctor receives exactly what you sent.",
-    iconColor: 'text-violet-400',
-  },
-  {
-    icon: Users,
-    title: 'Straight to your doctor, no detours',
-    desc: 'Storage providers host only ciphertext — without the wallet key and content address, the data is meaningless to them. The blockchain records proof, not content.',
-    iconColor: 'text-violet-400',
-  },
-  {
-    icon: FileKey,
-    title: 'Verified before it\'s opened',
-    desc: "Every file is checked against its SHA-256 hash before decryption. If anything was altered in transit, it's caught instantly.",
-    iconColor: 'text-violet-400',
-  },
+const questions = [
+  ['What do I need to try the demo?', 'Use two BRC-100 wallets on the same network, one for each role. Sign in with one at a time, logging out before you switch. You can also preview both roles without a wallet.'],
+  ['How do I change networks?', 'Log out, change the network in your wallet and select the matching network on this page. Testnet and Mainnet each have their own profiles, inbox and audit history.'],
+  ['Can I use my own files?', 'Use fictional names and synthetic files only. Choose the built-in sample or a JPEG, PNG or PDF up to 10 MiB. Never upload real records, even to test encryption.'],
+  ['Does sharing cost anything?', 'Sharing via the demo server is free on both networks. External storage providers may charge a fee. Publishing a proof costs one satoshi plus the wallet fee. These optional payments use test funds on Testnet and real BSV on Mainnet.'],
+  ['Is anything published on the blockchain?', 'Sign-in, registration and ordinary sharing stay off-chain. You can opt in to publishing a proof on the selected network. It omits the file, its name and the participants’ identity keys. Transaction timing and wallet activity may still be linkable.'],
+  ['What happens when a file expires?', 'The demo server blocks access to its copy after expiry. Downloads can remain on other devices. External providers manage their own retention. Share details and view reports remain in Audit.'],
+  ['Does the audit trail show every view?', 'It shows only the views the app successfully reports to the server. Reports can fail, and the recipient can open a downloaded copy elsewhere. The demo cannot verify medical credentials or provide a clinical audit record.'],
 ]
 
-const techStack = [
-  {
-    icon: Code,
-    label: '@bsv/sdk',
-    desc: 'Core SDK',
-    title: 'The Foundation',
-    body: "The BSV SDK is the toolkit that powers everything behind the scenes — identity, signatures, transactions, and file storage.\n\nIt's the engine under the hood. You don't interact with it directly, but nothing works without it.",
-    example: "You tap 'Share' on an X-ray → the SDK signs the transaction with your wallet key, uploads the encrypted file, and mints the on-chain token — all in one step, without you touching any of it.",
-  },
-  {
-    icon: Wallet,
-    label: 'BRC-100',
-    desc: 'Wallet Standard',
-    title: 'Your Digital Identity',
-    body: 'BRC-100 is the wallet standard that replaces usernames and passwords with a secure digital identity.\n\nYour wallet proves who you are without exposing personal information. Only you hold the keys, so only you can authorize actions.',
-    example: "You click 'Connect Wallet' on the landing page → your BSV wallet authenticates you instantly. No signup form, no email verification. Your wallet IS your account.",
-  },
-  {
-    icon: MessageSquare,
-    label: 'MessageBox',
-    desc: 'Notifications',
-    title: 'Instant Notifications',
-    body: 'A secure notification system that delivers messages directly to a wallet — not through email or SMS, which can be intercepted.\n\nOnly the intended recipient can read the notification, and it arrives in real time.',
-    example: 'You share a lab report with Dr. Smith → she immediately sees a new item appear in her Inbox tab with your name, file type, and timestamp. The notification was delivered wallet-to-wallet.',
-  },
-  {
-    icon: Lock,
-    label: 'E2E Encryption',
-    desc: 'ECDH + AES-256',
-    title: 'End-to-End Encryption',
-    body: "Your wallet and your doctor's wallet automatically create a private shared key — no passwords or key servers involved.\n\nThat key encrypts your file with AES-256, the same standard used by banks. The file is sealed on your device and can only be opened on your doctor's device.",
-    example: "You select an MRI and pick Dr. Smith as the recipient → the app derives a shared secret from both wallet keys, encrypts the file in your browser, and uploads only the ciphertext. Dr. Smith's wallet reverses the process to decrypt.",
-  },
-  {
-    icon: Layers,
-    label: 'PushDrop',
-    desc: 'Token Protocol',
-    title: 'Tamper-Proof Records',
-    body: "Every time a file is shared, a digital token is created on the blockchain — like a notarized receipt that can never be altered.\n\nIt records what was shared, by whom, to whom, and when. If there's ever a dispute, the record speaks for itself.",
-    example: "After you upload a scan, the app mints a PushDrop token containing the file hash, your key, the doctor's key, and a timestamp. That token shows up in the Audit Trail tab as permanent proof the transfer happened.",
-  },
-  {
-    icon: HardDrive,
-    label: 'UHRP',
-    desc: 'Content Storage',
-    title: 'Secure File Hosting',
-    body: "Files are identified by a unique fingerprint, not a file name or location. If a file is tampered with, the fingerprint won't match and it's caught automatically.\n\nFiles can be stored across multiple providers for redundancy — none of them can read the contents.",
-    example: "Your encrypted file is uploaded to a UHRP provider and stored under its SHA-256 hash. When Dr. Smith taps 'View', the app fetches that exact hash — if anyone altered the file in storage, the hash won't match and the app rejects it.",
-  },
-  {
-    icon: Network,
-    label: 'Overlay',
-    desc: 'Network Layer',
-    title: 'The Delivery Network',
-    body: 'The Overlay Network routes tokens and notifications between patients and doctors. It tracks which files are pending and which have been viewed.\n\nThink of it as the postal system — it delivers the sealed envelope without ever opening it.',
-    example: "Dr. Smith opens the Inbox tab → the overlay queries all tokens addressed to her key with status 'encrypted', and returns them as her pending file list. Once she views one, the overlay updates its status to 'decrypted'.",
-  },
-  {
-    icon: Hash,
-    label: 'SHA-256',
-    desc: 'Verification',
-    title: 'Integrity Guarantee',
-    body: 'A mathematical fingerprinting technique. Before a file leaves your device, its unique fingerprint is calculated and permanently recorded.\n\nWhen your doctor downloads the file, the fingerprint is recalculated. If even a single byte was changed, the mismatch is caught instantly.',
-    example: "You upload a blood test PDF → the app hashes it before encryption and stores that hash on-chain. When Dr. Smith downloads and decrypts, the app re-hashes the result. A green checkmark confirms the file is identical to what you sent.",
-  },
-]
-
-export default function LandingPage() {
-  const { connect, connecting, connected } = useWallet()
-  const navigate = useNavigate()
-  const [activeTech, setActiveTech] = useState<number | null>(null)
-
-  async function handleConnect() {
-    if (connected) {
-      navigate('/app')
-      return
-    }
-    const ok = await connect()
-    if (ok) navigate('/app')
-  }
-
+function HomeHeader() {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   return (
-    <div className="min-h-screen dark:bg-slate-950 bg-white">
-      {/* Header */}
-      <header className="border-b dark:border-slate-800/50 border-slate-200 dark:bg-slate-950/80 bg-white/80 backdrop-blur-xl sticky top-0 z-50">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 bg-gradient-to-br from-violet-500 to-indigo-600 rounded-xl flex items-center justify-center shadow-violet-md">
-              <FileLock className="w-5 h-5 text-white" />
-            </div>
-            <span className="font-bold text-xl tracking-tight">P2P Medical</span>
-          </div>
-          <div className="flex items-center gap-3">
+    <header className="border-b">
+      <div className="site-width home-header" onKeyDown={event => {
+        if (open && event.key === 'Escape') {
+          setOpen(false)
+          trigger.current?.focus()
+        }
+      }} onBlur={event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}>
+        <div className="flex min-h-[70px] flex-wrap items-center justify-between gap-2 sm:min-h-20">
+          <Brand />
+          <nav aria-label="About the demo" className="wide-nav items-center gap-9 text-[.9375rem] font-semibold text-muted-foreground">
+            {links.map(([url, label]) => <a href={url} key={url}>{label}</a>)}
+          </nav>
+          <div className="flex items-center gap-1.5 sm:gap-3">
             <ThemeToggle />
-            <Button
-              onClick={handleConnect}
-              disabled={connecting}
-            >
-              {connecting ? 'Connecting...' : connected ? 'Open App' : 'Connect Wallet'}
+            <a href={source} rel="noreferrer" target="_blank" aria-label="View source on GitHub (opens in a new tab)"
+              className="wide-nav min-h-11 items-center justify-center gap-2 rounded-[10px] border px-4 text-sm font-semibold hover:bg-muted">
+              <Github className="h-[18px] w-[18px]" aria-hidden="true" /> GitHub
+              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            </a>
+            <Button aria-label="Menu" aria-expanded={open} aria-controls="about-nav" variant="ghost" size="icon"
+              className="compact-nav" ref={trigger} onClick={() => setOpen(!open)}>
+              {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
             </Button>
           </div>
         </div>
-      </header>
-
-      {/* Hero */}
-      <motion.section
-        className="relative overflow-hidden"
-        initial="initial"
-        animate="animate"
-        variants={stagger}
-      >
-        {/* Background stack */}
-        <div className="absolute inset-0 dark:bg-gradient-to-br dark:from-slate-950 dark:via-slate-950 dark:to-slate-900 bg-gradient-to-br from-white via-white to-slate-50" />
-
-        {/* Animated orbs */}
-        <motion.div
-          className="absolute top-[-10%] right-[-5%] w-[600px] h-[600px] rounded-full opacity-60 pointer-events-none"
-          style={{ background: 'radial-gradient(circle, rgba(139,92,246,0.12) 0%, transparent 70%)' }}
-          animate={{
-            y: [0, -20, 0],
-            x: [0, 10, 0],
-          }}
-          transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut' }}
-        />
-        <motion.div
-          className="absolute bottom-[-15%] left-[-8%] w-[500px] h-[500px] rounded-full opacity-50 pointer-events-none"
-          style={{ background: 'radial-gradient(circle, rgba(99,102,241,0.08) 0%, transparent 70%)' }}
-          animate={{
-            y: [0, 15, 0],
-            x: [0, -8, 0],
-          }}
-          transition={{ duration: 15, repeat: Infinity, ease: 'easeInOut' }}
-        />
-        <motion.div
-          className="absolute top-[30%] left-[40%] w-[350px] h-[350px] rounded-full opacity-30 pointer-events-none"
-          style={{ background: 'radial-gradient(circle, rgba(167,139,250,0.1) 0%, transparent 70%)' }}
-          animate={{
-            y: [0, -12, 0],
-            x: [0, 12, 0],
-          }}
-          transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
-        />
-
-        {/* Grid + noise */}
-        <div className="absolute inset-0 bg-grid-atmospheric" />
-        <div className="absolute inset-0 noise" />
-
-        <div className="relative max-w-6xl mx-auto px-5 sm:px-6 pt-16 sm:pt-24 pb-20 sm:pb-32 text-center">
-          <motion.div
-            className="shimmer inline-flex items-center gap-2 bg-violet-500/5 border border-violet-500/20 rounded-full px-4 py-1.5 mb-8"
-            variants={fadeUp}
-          >
-            <div className="w-2 h-2 bg-violet-500 rounded-full animate-pulse" />
-            <span className="text-sm font-medium text-violet-500 dark:text-violet-400">Peer-to-Peer Medical Data</span>
-          </motion.div>
-
-          <motion.h1
-            className="text-5xl sm:text-7xl font-extrabold tracking-tight leading-[1.1]"
-            variants={fadeUp}
-          >
-            <span className="text-gradient-hero">Share medical files</span>
-            <br />
-            <span className="dark:text-white text-slate-900">directly with your doctor.</span>
-          </motion.h1>
-
-          <motion.p
-            className="mt-8 text-xl dark:text-slate-400 text-slate-500 max-w-xl mx-auto leading-relaxed"
-            variants={fadeUp}
-          >
-            No portals, no cloud drives, no middlemen. Pick a file, pick your doctor — it's encrypted in your browser and delivered straight to their wallet. Only they can open it.
-          </motion.p>
-
-          <motion.div className="mt-12 flex items-center justify-center gap-4" variants={fadeUp}>
-            <motion.div
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.98 }}
-            >
-              <Button
-                size="lg"
-                onClick={handleConnect}
-                disabled={connecting}
-                className="text-base px-8 h-12 shadow-violet-lg"
-              >
-                {connecting ? 'Connecting...' : 'Connect Wallet'}
-                <ArrowRight className="ml-2 w-5 h-5" />
-              </Button>
-            </motion.div>
-          </motion.div>
-
-          <motion.p className="mt-6 text-xs dark:text-slate-500 text-slate-400 tracking-wide" variants={fadeUp}>
-            Need a wallet? Download <a href="https://desktop.bsvb.tech" target="_blank" rel="noopener noreferrer" className="text-violet-500 hover:text-violet-400 underline underline-offset-2">BSV Desktop</a> or <a href="https://mobile.bsvb.tech" target="_blank" rel="noopener noreferrer" className="text-violet-500 hover:text-violet-400 underline underline-offset-2">BSV Browser</a> for mobile.
-          </motion.p>
-
-          {/* Trust indicators */}
-          <motion.div
-            className="mt-16 flex items-center justify-center flex-wrap gap-x-4 gap-y-3 text-sm dark:text-slate-500 text-slate-400"
-            variants={fadeIn}
-          >
-            <div className="flex items-center gap-2">
-              <Lock className="w-4 h-4" />
-              <span>End-to-end encrypted</span>
-            </div>
-            <div className="w-1 h-1 dark:bg-slate-700 bg-slate-300 rounded-full hidden sm:block" />
-            <div className="flex items-center gap-2">
-              <Shield className="w-4 h-4" />
-              <span>Blockchain-verified</span>
-            </div>
-            <div className="w-1 h-1 dark:bg-slate-700 bg-slate-300 rounded-full hidden sm:block" />
-            <div className="flex items-center gap-2">
-              <Users className="w-4 h-4" />
-              <span>Direct to doctor</span>
-            </div>
-          </motion.div>
-        </div>
-      </motion.section>
-
-      {/* Tech Stack */}
-      <section className="py-20 dark:bg-slate-950 bg-white">
-        <div className="max-w-6xl mx-auto px-6">
-          <motion.div
-            initial="initial"
-            whileInView="animate"
-            viewport={{ once: true }}
-            variants={stagger}
-            className="text-center"
-          >
-            <motion.p className="text-sm font-semibold dark:text-slate-500 text-slate-400 tracking-widest uppercase mb-2" variants={fadeUp}>
-              Technology Stack
-            </motion.p>
-            <motion.h2 className="text-2xl sm:text-3xl font-semibold mb-12" variants={fadeUp}>
-              The architecture behind zero-access
-            </motion.h2>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              {techStack.map(({ icon: Icon, label, desc }, i) => (
-                <motion.button
-                  key={label}
-                  variants={cardReveal}
-                  onClick={() => setActiveTech(i)}
-                  className="group relative glass rounded-2xl p-5 hover:border-violet-500/30 hover:shadow-violet-sm hover:-translate-y-1 transition-all duration-300 cursor-pointer text-center"
-                >
-                  <div className="w-10 h-10 mx-auto mb-3 rounded-xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center group-hover:bg-violet-500/20 group-hover:border-violet-500/30 transition-colors">
-                    <Icon className="w-5 h-5 text-violet-400 group-hover:text-violet-300 transition-colors" />
-                  </div>
-                  <p className="font-semibold text-sm dark:text-slate-200 text-slate-700">{label}</p>
-                  <p className="text-xs dark:text-slate-500 text-slate-400 mt-0.5">{desc}</p>
-                </motion.button>
-              ))}
-            </div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Tech Modal */}
-      <AnimatePresence>
-        {activeTech !== null && (() => {
-          const tech = techStack[activeTech]
-          const Icon = tech.icon
-          return (
-            <motion.div
-              key="tech-modal-backdrop"
-              className="fixed inset-0 z-50 flex items-center justify-center p-4"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              onClick={() => setActiveTech(null)}
-            >
-              <div className="absolute inset-0 dark:bg-black/60 bg-black/40 backdrop-blur-sm" />
-              <motion.div
-                className="relative w-full max-w-lg dark:bg-slate-900 bg-white rounded-2xl border dark:border-slate-800 border-slate-200 shadow-2xl overflow-hidden"
-                initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                transition={{ duration: 0.25, ease: customEase }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                {/* Header gradient bar */}
-                <div className="h-1 bg-gradient-to-r from-violet-500 to-indigo-500" />
-
-                <div className="p-5 sm:p-8">
-                  <div className="flex items-start justify-between mb-6">
-                    <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center">
-                        <Icon className="w-6 h-6 text-violet-400" />
-                      </div>
-                      <div className="text-left">
-                        <h3 className="text-lg font-semibold dark:text-white text-slate-900">{tech.label}</h3>
-                        <p className="text-sm dark:text-slate-400 text-slate-500">{tech.title}</p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setActiveTech(null)}
-                      className="w-8 h-8 rounded-lg dark:hover:bg-slate-800 hover:bg-slate-100 flex items-center justify-center transition-colors"
-                    >
-                      <X className="w-4 h-4 dark:text-slate-400 text-slate-500" />
-                    </button>
-                  </div>
-
-                  <div className="dark:text-slate-300 text-slate-600 leading-relaxed space-y-3">
-                    {tech.body.split('\n\n').map((p, i) => (
-                      <p key={i}>{p}</p>
-                    ))}
-                  </div>
-
-                  <div className="mt-5 pt-4 border-t dark:border-slate-800 border-slate-200">
-                    <p className="text-xs font-semibold uppercase tracking-wider dark:text-violet-400 text-violet-500 mb-2">
-                      Example of how it's used in this app
-                    </p>
-                    <p className="text-sm dark:text-slate-400 text-slate-500 leading-relaxed italic">
-                      {tech.example}
-                    </p>
-                  </div>
-                </div>
-              </motion.div>
-            </motion.div>
-          )
-        })()}
-      </AnimatePresence>
-
-      {/* Problem Statement */}
-      <section className="relative dark:bg-slate-950 bg-slate-50 py-24 overflow-hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.08),transparent_60%)]" />
-        <div className="relative max-w-6xl mx-auto px-6">
-          <motion.div
-            initial="initial"
-            whileInView="animate"
-            viewport={{ once: true }}
-            variants={stagger}
-          >
-            <motion.p className="text-violet-500 dark:text-violet-400 font-semibold text-sm tracking-widest uppercase mb-3" variants={fadeUp}>
-              The Problem
-            </motion.p>
-            <motion.h2 className="text-3xl sm:text-4xl font-semibold mb-4" variants={fadeUp}>
-              Right now, you're not in control
-            </motion.h2>
-            <motion.p className="dark:text-slate-400 text-slate-500 max-w-lg mb-12 text-lg" variants={fadeUp}>
-              Hospitals, insurers, and third parties access your medical records without asking. You never find out who looked, when, or why.
-            </motion.p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {problems.map(({ icon: Icon, label, detail }) => (
-                <motion.div
-                  key={label}
-                  variants={cardReveal}
-                  className="group dark:bg-slate-900/60 bg-white/80 backdrop-blur-sm border dark:border-slate-800/60 border-slate-200/60 rounded-2xl p-5 hover:border-violet-500/20 hover:shadow-violet-sm hover:-translate-y-0.5 transition-all duration-300"
-                >
-                  <Icon className="w-6 h-6 text-rose-400 mb-3 group-hover:text-rose-300 transition-colors" />
-                  <p className="font-semibold text-sm mb-1">{label}</p>
-                  <p className="text-xs dark:text-slate-500 text-slate-400">{detail}</p>
-                </motion.div>
-              ))}
-            </div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* How It Works */}
-      <section className="py-28 dark:bg-slate-950 bg-white">
-        <div className="max-w-6xl mx-auto px-6">
-          <motion.div
-            initial="initial"
-            whileInView="animate"
-            viewport={{ once: true }}
-            variants={stagger}
-          >
-            <motion.div className="text-center mb-16" variants={fadeUp}>
-              <p className="text-violet-500 dark:text-violet-400 font-semibold text-sm tracking-widest uppercase mb-3">
-                How It Works
-              </p>
-              <h2 className="text-3xl sm:text-4xl font-semibold">How sharing should work</h2>
-            </motion.div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-              {steps.map(({ icon: Icon, step, title, desc }, i) => (
-                <motion.div key={step} variants={cardReveal} className="relative">
-                  {i < 2 && (
-                    <div className="hidden md:block absolute top-12 -right-4 z-10">
-                      <ArrowRight className="w-8 h-8 dark:text-slate-800 text-slate-300" />
-                    </div>
-                  )}
-                  <div className="glass rounded-2xl p-8 h-full hover:border-violet-500/20 hover:shadow-violet-sm hover:-translate-y-1 transition-all duration-300">
-                    <div className="w-14 h-14 bg-violet-500/10 border border-violet-500/20 rounded-2xl flex items-center justify-center mb-6">
-                      <Icon className="w-7 h-7 text-violet-400" />
-                    </div>
-                    <div className="text-xs font-bold text-violet-500/60 mb-2">STEP {step}</div>
-                    <h3 className="text-xl font-semibold mb-3">{title}</h3>
-                    <p className="dark:text-slate-400 text-slate-500 leading-relaxed">{desc}</p>
-                  </div>
-                </motion.div>
-              ))}
-            </div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Features */}
-      <section className="py-28 dark:bg-slate-950 bg-slate-50">
-        <div className="max-w-6xl mx-auto px-6">
-          <motion.div
-            initial="initial"
-            whileInView="animate"
-            viewport={{ once: true }}
-            variants={stagger}
-          >
-            <motion.div className="text-center mb-16" variants={fadeUp}>
-              <p className="text-violet-500 dark:text-violet-400 font-semibold text-sm tracking-widest uppercase mb-3">
-                Features
-              </p>
-              <h2 className="text-3xl sm:text-4xl font-semibold">No master key. No backdoor. No exceptions.</h2>
-            </motion.div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {features.map(({ icon: Icon, title, desc, iconColor }) => (
-                <motion.div key={title} variants={cardReveal}>
-                  <div className="glass rounded-2xl p-8 h-full hover:border-violet-500/20 hover:shadow-violet-sm hover:-translate-y-0.5 transition-all duration-300">
-                    <div className="w-12 h-12 rounded-xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center mb-5">
-                      <Icon className={`w-6 h-6 ${iconColor}`} />
-                    </div>
-                    <h3 className="text-lg font-semibold mb-2">{title}</h3>
-                    <p className="dark:text-slate-400 text-slate-500 leading-relaxed text-sm">{desc}</p>
-                  </div>
-                </motion.div>
-              ))}
-            </div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* CTA */}
-      <section className="py-24 dark:bg-slate-950 bg-white">
-        <div className="max-w-4xl mx-auto px-6">
-          <motion.div
-            initial="initial"
-            whileInView="animate"
-            viewport={{ once: true }}
-            variants={stagger}
-            className="relative overflow-hidden bg-gradient-to-br dark:from-slate-900 dark:via-slate-900 dark:to-violet-950/50 from-slate-50 via-white to-violet-50 rounded-3xl border dark:border-slate-800/60 border-slate-200/60 p-8 sm:p-12 md:p-16 text-center"
-          >
-            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_bottom_right,rgba(139,92,246,0.12),transparent_60%)]" />
-            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(139,92,246,0.06),transparent_60%)]" />
-
-            <div className="relative">
-              <motion.h2 className="text-3xl sm:text-4xl font-semibold mb-4" variants={fadeUp}>
-                Try it yourself
-              </motion.h2>
-              <motion.p className="dark:text-slate-400 text-slate-500 text-lg mb-10 max-w-lg mx-auto" variants={fadeUp}>
-                Connect a wallet, share an encrypted medical file with a doctor, and see the full audit trail — all in under a minute.
-              </motion.p>
-              <motion.div variants={fadeUp}>
-                <motion.div
-                  className="inline-block"
-                  whileHover={{ scale: 1.03 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  <Button
-                    size="lg"
-                    onClick={handleConnect}
-                    disabled={connecting}
-                    className="text-base px-8 h-12 shadow-violet-lg"
-                  >
-                    {connecting ? 'Connecting...' : 'Try the Demo'}
-                    <ArrowRight className="ml-2 w-5 h-5" />
-                  </Button>
-                </motion.div>
-              </motion.div>
-            </div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="border-t dark:border-slate-800/50 border-slate-200 py-8 dark:bg-slate-950 bg-white">
-        <div className="max-w-6xl mx-auto px-6 flex items-center justify-between text-sm dark:text-slate-500 text-slate-400">
-          <div className="flex items-center gap-2">
-            <div className="w-5 h-5 bg-gradient-to-br from-violet-500 to-indigo-600 rounded-md flex items-center justify-center">
-              <FileLock className="w-3 h-3 text-white" />
-            </div>
-            <span>P2P Medical</span>
-          </div>
-          <a
-            href="https://github.com/bsv-blockchain-demos/p2p-medical"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:text-violet-400 transition-colors"
-            title="View on GitHub"
-          >
-            <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12Z"/></svg>
+        <nav id="about-nav" hidden={!open} aria-label="Demo sections" className="compact-nav divide-y border-t pb-2 text-sm font-semibold">
+          {links.map(([url, label]) => (
+            <a className="flex w-full justify-between" href={url} key={url} onClick={() => setOpen(false)}>
+              {label}<ChevronRight aria-hidden="true" className="h-4 w-4" />
+            </a>
+          ))}
+          <a href={source} rel="noreferrer" target="_blank" className="w-full justify-between" onClick={() => setOpen(false)}>
+            GitHub <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
           </a>
+        </nav>
+      </div>
+    </header>
+  )
+}
+
+const signInSteps: Record<SignInStage, string> = {
+  finding: 'Looking for a wallet on this device…',
+  unlocking: 'Unlock your wallet and approve the connection.',
+  checking: 'Checking the wallet network and requesting a sign-in challenge…',
+  signing: 'Approve the sign-in signature in your wallet. No payment is required.',
+  profile: 'Checking for a saved demo profile…',
+}
+
+function Setup({ close }: { close: () => void }) {
+  const { network, enabledNetworks } = useWallet()
+  return (
+    <Modal titleId="setup-title" onDismiss={close}>
+      <div className="space-y-5 p-5 sm:p-7">
+        <h2 id="setup-title" className="pr-10 text-2xl font-bold">Set up a wallet</h2>
+        <p className="hint">
+          Choose a BRC-100 wallet and set it to BSV {enabledNetworks.includes(network) ? network : enabledNetworks[0] ?? network}.
+          Select the same network in the demo. Sign-in and sharing via the demo server are free.
+        </p>
+        <div className="divide-y rounded-2xl border">
+          {[
+            { Icon: Monitor, title: 'BSV Desktop', href: 'https://desktop.bsvb.tech', hint: 'Open the wallet on this computer.' },
+            { Icon: Smartphone, title: 'BSV Browser', href: 'https://mobile.bsvb.tech', hint: 'Open a hosted demo inside the wallet browser.' },
+          ].map(({ Icon, title, href, hint }) =>
+            <a key={title} href={href} rel="noreferrer" target="_blank" className="flex items-center gap-3 p-4 hover:bg-muted">
+              <span className="icon-tile"><Icon aria-hidden="true" /></span>
+              <span className="flex-1"><strong>{title}</strong><span className="hint block">{hint}</span></span>
+              <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="sr-only">Opens in a new tab</span>
+            </a>)}
+        </div>
+        <p className="hint">Use a different wallet identity for each role. When you connect, approve a one-time signature. Always keep your recovery phrase and private keys in your wallet.</p>
+        <Button className="w-full" onClick={close}>Back to the demo</Button>
+      </div>
+    </Modal>
+  )
+}
+
+function Walkthrough({ close }: { close: () => void }) {
+  const [index, setIndex] = useState(0)
+  const step = steps[index]
+  return (
+    <Modal titleId="preview-title" onDismiss={close} className="max-w-[34rem]">
+      <div className="p-5 sm:p-7">
+        <h2 id="preview-title" className="pr-10 text-xl font-bold">Demo preview</h2>
+        <p className="hint mb-5 mt-1">Follow a sample share. No wallet or upload needed.</p>
+        <div className="grid min-h-48 place-items-center rounded-2xl border border-primary/10 bg-secondary p-4 sm:p-7">
+          <div className="w-full max-w-sm rounded-xl border bg-card p-4 shadow-sm">
+            {index === 0 ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold"><Users className="h-4 w-4 text-primary" /> Select a recipient</div>
+                <div className="flex items-center gap-3 rounded-lg border border-primary/40 bg-secondary/50 p-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary font-bold text-primary-foreground">JL</span>
+                  <div className="flex-1 text-sm"><strong>Jamie Lee</strong><p className="text-xs text-muted-foreground">Doctor (unverified)</p></div>
+                  <CircleCheck className="h-5 w-5 text-primary" />
+                </div>
+                <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><KeyRound className="h-4 w-4 shrink-0" /> Check the full public key before sending.</p>
+              </div>
+            ) : index === 1 ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-3"><span className="icon-tile"><FileText /></span>
+                  <div className="text-sm"><strong>synthetic-sample.png</strong><p className="text-xs text-muted-foreground">To Jamie Lee · 1 week</p></div>
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t pt-3 text-sm font-medium">
+                  <span className="inline-flex items-center gap-1.5"><LockKeyhole className="h-4 w-4 text-primary" /> Encrypted</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-300"><Check className="h-4 w-4" /> Saved to inbox</span>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <h3 className="font-bold">Audit trail</h3>
+                {['File shared by Sam', 'View reported by Jamie'].map((line, i) =>
+                  <div key={line} className="flex items-center gap-2 text-sm">
+                    <CircleCheck className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" />
+                    <span className="flex-1">{line}</span><span className="text-xs text-muted-foreground">10:0{i + 1} am</span>
+                  </div>)}
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="mt-5" aria-live="polite" aria-atomic="true">
+          <p className="eyebrow">Step {index + 1} of 3</p>
+          <h3 className="mb-2 mt-1 text-2xl font-bold">{step.title}</h3>
+          <p className="min-h-[6rem] text-[.9375rem] leading-relaxed text-muted-foreground">{step.guide}</p>
+        </div>
+        <div className="mt-5 flex justify-between gap-3">
+          <Button variant="outline" disabled={!index} onClick={() => setIndex(index - 1)}>Back</Button>
+          <Button onClick={() => index === steps.length - 1 ? close() : setIndex(index + 1)}>
+            {index === steps.length - 1 ? 'Finish preview' : 'Next step'} <ArrowRight aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+export default function LandingPage() {
+  const { connect, disconnect, connecting, connected, signInStage, error, network, selectNetwork, enabledNetworks } = useWallet()
+  const available = enabledNetworks.includes(network)
+  const [dialog, setDialog] = useState<'setup' | 'preview'>()
+  const navigate = useNavigate()
+  const anchor = useRef<HTMLButtonElement>(null)
+  const [cancelled, setCancelled] = useState(false)
+
+  useEffect(() => {
+    if (cancelled) anchor.current?.focus()
+  }, [cancelled])
+
+  async function handleConnect() {
+    setCancelled(false)
+    if (connected || await connect()) navigate('/app')
+  }
+
+  return (
+    <div className="home bg-card">
+      <HomeHeader />
+      <main id="main" tabIndex={-1}>
+        <section className="home-hero" aria-labelledby="hero-title">
+          <div className="site-width hero-layout">
+            <div className="relative z-10">
+              <fieldset className="network-picker" disabled={connecting || connected} aria-describedby="network-hint">
+                <legend className="sr-only">BSV network</legend>
+                {networks.map(option => (
+                  <label key={option}>
+                    <input type="radio" name="network" value={option} disabled={!enabledNetworks.includes(option)}
+                      checked={available && network === option} onChange={() => { selectNetwork(option); setCancelled(false) }} />
+                    {option === 'testnet' ? 'Testnet' : 'Mainnet'}
+                  </label>
+                ))}
+              </fieldset>
+              <h1 className="hero-title" id="hero-title">Share medical files,<br /><span className="text-primary">wallet to wallet.</span></h1>
+              <p className="hero-copy">Use two wallets on the same BSV network to share an encrypted sample as a patient and open it as a doctor.</p>
+              <div id="network-hint" role="status" aria-atomic="true" className="mt-4 max-w-md text-sm font-medium">
+                {!enabledNetworks.length ? (
+                  <p className="hint">Wallet connection is unavailable. You can still preview the demo.</p>
+                ) : !available && enabledNetworks.includes('mainnet') ? (
+                  <p className="network-warning">Only Mainnet is available here. Select Mainnet to connect. Optional payments use real BSV.</p>
+                ) : !available ? (
+                  <p className="hint">Choose an available network to connect your wallet.</p>
+                ) : network === 'mainnet' ? (
+                  <p className="network-warning"><strong>Mainnet uses real BSV.</strong> {connected ? '' : 'Use a mainnet wallet. '}Optional proofs and external storage can cost money.</p>
+                ) : (
+                  <p className="text-muted-foreground">{connected ? '' : 'Set your wallet to Testnet. '}Only test funds are used.</p>
+                )}
+              </div>
+              <div className="hero-actions">
+                <Button size="lg" ref={anchor} onClick={handleConnect} disabled={connecting || !available} aria-busy={connecting} aria-describedby="network-hint">
+                  {connecting ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Wallet aria-hidden="true" />}
+                  {connecting ? 'Connecting…' : connected ? 'Open demo' : 'Connect wallet'}
+                </Button>
+                <Button size="lg" variant="outline" disabled={connecting} onClick={() => setDialog('preview')}>
+                  <Play aria-hidden="true" className="h-[17px] w-[17px] fill-current" /> Preview demo
+                </Button>
+              </div>
+              {signInStage && (
+                <div className="mt-4 flex max-w-md items-center gap-3 rounded-xl border bg-card px-3.5 py-2 text-sm">
+                  <p className="flex-1" role="status">{signInSteps[signInStage]}</p>
+                  <Button variant="ghost" onClick={() => { disconnect(); setCancelled(true) }}>Cancel</Button>
+                </div>
+              )}
+              {error && <div role="alert" className="error-note mt-4 flex max-w-md gap-2.5">
+                <CircleAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+                {actionError(error, 'Check your wallet permissions and try connecting again.')}
+              </div>}
+              {cancelled && <p role="status" className="hint mt-4">Connection cancelled. Dismiss any open wallet prompt.</p>}
+              <div className="mt-3 flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground">
+                {connected ? <><span>Connected to {network}.</span><button className="min-h-11 font-semibold text-primary hover:underline" onClick={disconnect}>Log out</button></>
+                  : <><span>Need a wallet?</span><button className="inline-flex min-h-11 items-center gap-0.5 font-semibold text-primary hover:underline" onClick={() => setDialog('setup')}>View setup guide <ChevronRight aria-hidden="true" className="h-4 w-4" /></button></>}
+              </div>
+            </div>
+            <div className="hero-art" aria-hidden="true">
+              <img src="/medical-transfer.svg" width="620" height="510" alt="" />
+            </div>
+          </div>
+        </section>
+
+        <section className="site-width home-steps" id="how-it-works" tabIndex={-1} aria-labelledby="steps-title">
+          <h2 className="section-title" id="steps-title">How it works</h2>
+          <ol>
+            {steps.map(({ icon: Icon, title, text }, index) =>
+              <li key={title}>
+                <div className="step-art"><Icon aria-hidden="true" strokeWidth={1.85} /><span>{index + 1}</span></div>
+                <div><h3>{title}</h3><p>{text}</p></div>
+              </li>)}
+          </ol>
+        </section>
+
+        <section className="border-y bg-background" id="privacy" tabIndex={-1} aria-labelledby="privacy-title">
+          <div className="site-width info-columns">
+            <div>
+              <span className="icon-tile mb-4 border border-primary/10"><LockKeyhole aria-hidden="true" /></span>
+              <h2 className="section-title" id="privacy-title">What stays private?</h2>
+              <p className="mt-3 max-w-md leading-relaxed text-muted-foreground">Try the whole flow with made-up data. The demo is for learning and does not verify doctors or handle clinical records.</p>
+            </div>
+            <dl className="space-y-5">
+              {[
+                ['Your file', 'Your wallet encrypts the contents and filename for the recipient. The demo server stores the encrypted copy by default.'],
+                ['Your identity', 'Signed-in users can search for demo doctors by name or public key. The server sees who shares with whom and when.'],
+                ['Your choices', 'External storage, notifications and public proofs are optional. Downloaded copies can outlast the requested expiry.'],
+              ].map(([heading, copy]) =>
+                <div key={heading} className="relative pl-8">
+                  <dt className="font-bold"><CircleCheck className="absolute left-0 top-0.5 h-5 w-5 text-primary" aria-hidden="true" />{heading}</dt>
+                  <dd className="mt-1 text-[.9375rem] leading-relaxed text-muted-foreground">{copy}</dd>
+                </div>)}
+            </dl>
+          </div>
+        </section>
+
+        <section className="site-width info-columns" id="faq" tabIndex={-1} aria-labelledby="faq-title">
+          <div>
+            <h2 className="section-title" id="faq-title">Frequently asked questions</h2>
+            <button className="text-link mt-3 inline-flex min-h-11 items-center gap-2" onClick={() => setDialog('setup')}>
+              Wallet setup guide <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="divide-y border-y">
+            {questions.map(([question, answer]) =>
+              <details key={question} className="group">
+                <summary className="flex list-none items-center justify-between gap-4 rounded-sm py-5 font-semibold hover:text-primary">
+                  {question}<ChevronDown aria-hidden="true" className="h-5 w-5 shrink-0 text-primary transition-transform group-open:rotate-180" />
+                </summary>
+                <p className="pb-5 pr-4 text-[.9375rem] leading-relaxed text-muted-foreground">{answer}</p>
+              </details>)}
+          </div>
+        </section>
+      </main>
+      <footer className="border-t">
+        <div className="site-width flex flex-wrap items-center justify-between gap-5 py-6">
+          <Brand />
+          <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-6 text-sm font-semibold text-muted-foreground">
+            <a href="#how-it-works">How it works</a><a href="#privacy">Privacy</a><a href="#faq">FAQ</a>
+            <a href={source} target="_blank" rel="noreferrer">GitHub <ArrowUpRight aria-hidden="true" className="inline h-4 w-4" /></a>
+          </nav>
         </div>
       </footer>
+      {dialog === 'setup' && <Setup close={() => setDialog(undefined)} />}
+      {dialog === 'preview' && <Walkthrough close={() => setDialog(undefined)} />}
     </div>
   )
 }

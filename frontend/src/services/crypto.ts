@@ -1,41 +1,44 @@
-import type { SecurityLevel } from '@bsv/sdk'
-import { getWallet } from './wallet'
+import { ProtoWallet, Utils, type WalletClient } from '@bsv/sdk'
+import type { ShareRecord } from './types'
 
-const PROTOCOL_ID: [SecurityLevel, string] = [1 as SecurityLevel, 'p2p medical']
+const verifier = new ProtoWallet('anyone')
 
-export async function encryptForRecipient(
-  plaintext: Uint8Array,
-  recipientPubKey: string,
-  keyID: string,
-): Promise<Uint8Array> {
-  const wallet = getWallet()
-  const { ciphertext } = await wallet.encrypt({
-    plaintext: Array.from(plaintext),
-    protocolID: PROTOCOL_ID,
-    keyID,
-    counterparty: recipientPubKey,
-  })
-  return new Uint8Array(ciphertext)
+export function encode(data: Uint8Array) {
+  const blocks: string[] = []
+  for (let i = 0; i < data.length; i += 0x6000) {
+    blocks.push(btoa(String.fromCharCode(...data.subarray(i, i + 0x6000))))
+  }
+  return blocks.join('')
 }
 
-export async function decryptFromSender(
-  ciphertext: Uint8Array,
-  senderPubKey: string,
-  keyID: string,
-): Promise<Uint8Array> {
-  const wallet = getWallet()
-  const { plaintext } = await wallet.decrypt({
-    ciphertext: Array.from(ciphertext),
-    protocolID: PROTOCOL_ID,
-    keyID,
-    counterparty: senderPubKey,
-  })
-  return new Uint8Array(plaintext)
+export async function hashContent(data: Uint8Array) {
+  const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(data))
+  return Utils.toHex(Array.from(new Uint8Array(digest)))
 }
 
-export async function hashContent(data: Uint8Array): Promise<string> {
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data.buffer as ArrayBuffer)
-  return Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
+export type Envelope = Omit<ShareRecord, 'createdAt' | 'signature'>
+export function shareMessage(s: Envelope) {
+  // Preserve the signed bytes of existing testnet shares and bind mainnet to its own domain.
+  const prefix = s.network === 'mainnet' ? ['share-v2', 'mainnet'] : ['share-v1']
+  return Array.from(new TextEncoder().encode(JSON.stringify([...prefix, s.shareId, s.senderKey,
+    s.recipientKey, s.contentHash, s.encryptedMetadata, s.expiresAt, s.local])))
+}
+
+export async function signShare(wallet: WalletClient, s: Envelope) {
+  const { signature } = await wallet.createSignature({
+    data: shareMessage(s), protocolID: [1, 'demo file signature'], keyID: s.shareId, counterparty: 'anyone',
+  })
+  return Utils.toHex(signature)
+}
+
+export async function verifyShare(s: ShareRecord) {
+  try {
+    const { valid } = await verifier.verifySignature({
+      data: shareMessage(s), protocolID: [1, 'demo file signature'], keyID: s.shareId,
+      counterparty: s.senderKey, signature: Utils.toArray(s.signature, 'hex'),
+    })
+    if (!valid) throw new Error()
+  } catch {
+    throw new Error('The signed file details could not be verified.')
+  }
 }

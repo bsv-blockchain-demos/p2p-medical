@@ -1,3 +1,5 @@
+> Historical notes from the earlier demo. For the current design, privacy limits and local setup, use the [README](../README.md).
+
 # UHRP Storage — Architecture & Implementation
 
 ## What Changed (2026-03-29)

@@ -1,37 +1,32 @@
 import { useEffect, useState } from 'react'
 import { Moon, Sun } from 'lucide-react'
-
-function getInitialTheme(): 'dark' | 'light' {
-  if (typeof window === 'undefined') return 'dark'
-  const stored = localStorage.getItem('theme')
-  if (stored === 'light' || stored === 'dark') return stored
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-}
+import { Button } from './ui/button'
 
 export default function ThemeToggle() {
-  const [theme, setTheme] = useState<'dark' | 'light'>(getInitialTheme)
+  const [dark, setDark] = useState(() => typeof document !== 'undefined' && document.documentElement.classList.contains('dark'))
 
   useEffect(() => {
-    const root = document.documentElement
-    if (theme === 'dark') {
-      root.classList.add('dark')
-    } else {
-      root.classList.remove('dark')
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const followSystem = () => {
+      try { if (localStorage.getItem('theme')) return } catch { return }
+      document.documentElement.classList.toggle('dark', media.matches)
+      setDark(media.matches)
     }
-    localStorage.setItem('theme', theme)
-  }, [theme])
+    media.addEventListener?.('change', followSystem)
+    return () => media.removeEventListener?.('change', followSystem)
+  }, [])
 
+  function toggle() {
+    document.documentElement.classList.toggle('dark', !dark)
+    setDark(!dark)
+    try { localStorage.setItem('theme', dark ? 'light' : 'dark') } catch { /* Current tab only. */ }
+  }
+
+  const label = 'Switch to ' + (dark ? 'light' : 'dark') + ' mode'
   return (
-    <button
-      onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-      className="inline-flex items-center justify-center w-9 h-9 rounded-lg dark:hover:bg-slate-800/60 hover:bg-slate-100 transition-colors"
-      aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-    >
-      {theme === 'dark' ? (
-        <Sun className="w-4 h-4 text-slate-400" />
-      ) : (
-        <Moon className="w-4 h-4 text-slate-500" />
-      )}
-    </button>
+    <Button type="button" onClick={toggle} size="icon" variant="ghost" aria-label={label} title={label}
+      className="rounded-full text-muted-foreground">
+      {dark ? <Sun aria-hidden="true" className="h-5 w-5" /> : <Moon aria-hidden="true" className="h-5 w-5" />}
+    </Button>
   )
 }
